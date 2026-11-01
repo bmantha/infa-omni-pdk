@@ -1,4 +1,5 @@
 // Copyright 2026 Salesforce, Inc. All rights reserved.
+mod dam;
 mod generated;
 
 use std::collections::{HashMap, HashSet};
@@ -20,8 +21,11 @@ use crate::generated::config::Config;
 const RANK_CACHE_NAMESPACE: &str = "classification-gate-rank";
 const REFRESH_LOCK_NAMESPACE: &str = "classification-gate-refresh-lock";
 
-const RANK_CACHE_KEY_PREFIX: &str = "classification-rank-";
-const REFRESH_LOCK_KEY_PREFIX: &str = "classification-refresh-lock-";
+/// `v2`: 1.1.0 added per-classification ranks and DAM coverage to [`CachedRank`]. Flex storage is
+/// bincode-encoded, which cannot read an entry written with fewer fields, so the new format gets
+/// new keys instead of failing to read (and, via CAS, never replacing) 1.0.x entries.
+const RANK_CACHE_KEY_PREFIX: &str = "classification-rank-v2-";
+const REFRESH_LOCK_KEY_PREFIX: &str = "classification-refresh-lock-v2-";
 const REFRESH_LOCK_TTL_SECONDS: i64 = 30;
 const REFRESH_LOCK_TTL_MS: u32 = (REFRESH_LOCK_TTL_SECONDS as u32) * 1000;
 /// See dq-gate-policy's identical constant: deliberately long-lived so a last-known-good rank
@@ -60,12 +64,21 @@ const A2A_BLOCK_ERROR_CODE: i64 = -32012;
 /// `google.rpc.Status` body -- mirrors dq-gate-policy's identical convention (Shape 3).
 const A2A_REST_BLOCK_HTTP_STATUS: u32 = 403;
 const A2A_ERROR_REASON: &str = "CLASSIFICATION_ABOVE_ALLOWED";
+/// `ErrorInfo.reason` under `aboveCeilingAction: ALLOW_IF_DAM_COVERED`.
+const A2A_ERROR_REASON_NOT_DAM_COVERED: &str = "CLASSIFICATION_NOT_DAM_COVERED";
 /// Deliberately NOT `a2a-protocol.org` -- that domain identifies errors defined by the A2A
 /// protocol itself; this is a policy-owned domain identifying which gate produced the error.
 const A2A_ERROR_DOMAIN: &str = "data-classification-gate.mulesoft.com";
 const HEADER_CLASSIFICATION_RANK: &str = "x-classification-gate-rank";
 const HEADER_CLASSIFICATION_STATUS: &str = "x-classification-gate-status";
 const HEADER_CLASSIFICATION_COLUMNS: &str = "x-classification-gate-columns";
+/// Disclosure-only: columns above the ceiling that were allowed because DAM covers them.
+const HEADER_DAM_COVERED_COLUMNS: &str = "x-classification-gate-dam-covered";
+
+const ABOVE_CEILING_ALLOW_IF_DAM_COVERED: &str = "ALLOW_IF_DAM_COVERED";
+const DEFAULT_DAM_ENFORCEMENT_METHODS: &str = "PUSHDOWN";
+/// First page only; a larger list is logged as truncated (and can only cause a block, never an allow).
+const DAM_LIST_PAGE_SIZE: u32 = 500;
 
 /// MCP handshake, discovery, and administrative methods that must always pass through ungated --
 /// identical trigger surface to dq-gate-policy (see its src/lib.rs for the full rationale): a
@@ -125,6 +138,16 @@ const A2A_HOUSEKEEPING_METHODS: &[&str] = &[
 struct ColumnRank {
     name: String,
     rank: u8,
+    /// Each linked classification and its rank, so DAM coverage can be judged per classification
+    /// (a column with one covered and one uncovered HIGH classification is not covered).
+    #[serde(default)]
+    classifications: Vec<ClassificationRank>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct ClassificationRank {
+    id: String,
+    rank: u8,
 }
 
 /// The cached worst-case rank across all of `governedColumnIds`, and when it was fetched --
@@ -139,6 +162,10 @@ struct CachedRank {
     timestamp: i64,
     #[serde(default)]
     columns: Vec<ColumnRank>,
+    /// Classification ids masked by an active DAM policy. Only fetched (and only consulted) under
+    /// `aboveCeilingAction: ALLOW_IF_DAM_COVERED`; empty otherwise.
+    #[serde(default)]
+    dam_covered: Vec<String>,
 }
 
 /// Result of a live CDGC fetch: the aggregate worst-case rank plus each governed column's own
@@ -146,6 +173,7 @@ struct CachedRank {
 struct RankOutcome {
     rank: u8,
     columns: Vec<ColumnRank>,
+    dam_covered: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -221,7 +249,7 @@ struct ClassificationSensitivity {
 /// Data threaded from the request filter to the response filter, used only to annotate the
 /// (allowed) response with diagnostic headers -- never consulted for the block decision.
 enum ClassificationGateData {
-    Evaluated { rank: Option<u8>, status: &'static str },
+    Evaluated { rank: Option<u8>, status: &'static str, dam_covered_columns: Option<String> },
 }
 
 // ── Shared timing/encoding helpers -- identical to dq-gate-policy's, protocol/score agnostic ──
@@ -317,12 +345,70 @@ fn governed_columns_key(config: &Config) -> String {
     ids.join(",")
 }
 
+/// `aboveCeilingAction: ALLOW_IF_DAM_COVERED`. Anything else (including unset) is BLOCK.
+fn dam_mode(config: &Config) -> bool {
+    config
+        .above_ceiling_action
+        .as_deref()
+        .is_some_and(|action| action.trim().eq_ignore_ascii_case(ABOVE_CEILING_ALLOW_IF_DAM_COVERED))
+}
+
+fn dam_enforcement_methods(config: &Config) -> Vec<String> {
+    let methods = dam::split_csv(config.dam_enforcement_methods.as_deref());
+    if methods.is_empty() {
+        vec![DEFAULT_DAM_ENFORCEMENT_METHODS.to_string()]
+    } else {
+        methods
+    }
+}
+
+fn dam_policy_ids(config: &Config) -> Vec<String> {
+    dam::split_csv(config.dam_policy_ids.as_deref())
+}
+
+/// The governed set plus, in DAM mode, the DAM filter -- so two routes over the same columns but
+/// different DAM settings (or a config change between modes) never share a cached coverage result.
+fn cache_signature(config: &Config) -> String {
+    let mut signature = governed_columns_key(config);
+    if dam_mode(config) {
+        let sorted = |mut values: Vec<String>| {
+            values.iter_mut().for_each(|v| *v = v.to_ascii_lowercase());
+            values.sort();
+            values.join(",")
+        };
+        // The ceiling too: coverage is only fetched when something is above it.
+        signature.push_str(&format!(
+            "|dam:{}|{}|{}",
+            config.max_allowed_classification.to_ascii_uppercase(),
+            sorted(dam_enforcement_methods(config)),
+            sorted(dam_policy_ids(config))
+        ));
+    }
+    signature
+}
+
 fn rank_cache_key(config: &Config) -> String {
-    format!("{RANK_CACHE_KEY_PREFIX}{}", governed_columns_key(config))
+    format!("{RANK_CACHE_KEY_PREFIX}{}", cache_signature(config))
 }
 
 fn refresh_lock_key(config: &Config) -> String {
-    format!("{REFRESH_LOCK_KEY_PREFIX}{}", governed_columns_key(config))
+    format!("{REFRESH_LOCK_KEY_PREFIX}{}", cache_signature(config))
+}
+
+/// Columns with a classification above `ceiling` that DAM does not cover. Empty = every
+/// above-ceiling column is DAM-governed.
+fn uncovered_above_ceiling(cached: &CachedRank, ceiling: u8) -> Vec<ColumnRank> {
+    cached
+        .columns
+        .iter()
+        .filter(|column| {
+            column
+                .classifications
+                .iter()
+                .any(|c| c.rank > ceiling && !cached.dam_covered.contains(&c.id))
+        })
+        .cloned()
+        .collect()
 }
 
 fn rank_store_ttl_ms(config: &Config) -> u32 {
@@ -413,6 +499,9 @@ fn block_message(disclose: bool, rank: Option<u8>, offending: &[ColumnRank], con
                     "Blocked by Data Classification Gate: worst-case classification tier {} exceeds maxAllowedClassification {}",
                     rank_label(rank), config.max_allowed_classification
                 );
+                if dam_mode(config) {
+                    message.push_str(" and is not covered by an active Data Access Management policy");
+                }
                 if !offending.is_empty() {
                     let columns = offending
                         .iter()
@@ -425,6 +514,9 @@ fn block_message(disclose: bool, rank: Option<u8>, offending: &[ColumnRank], con
             }
             None => "Blocked by Data Classification Gate: no classification result is available yet for the governed columns".to_string(),
         }
+    } else if dam_mode(config) && rank.is_some() {
+        "Blocked by Data Classification Gate: the requested data includes a classification tier that exceeds this route's allowed maximum and is not governed by Data Access Management"
+            .to_string()
     } else {
         "Blocked by Data Classification Gate: the requested data includes a classification tier that exceeds this route's allowed maximum"
             .to_string()
@@ -476,6 +568,14 @@ fn block_response(rpc_id: Option<Value>, rank: Option<u8>, offending: &[ColumnRa
         .with_body(serde_json::to_vec(&body).unwrap_or_default())
 }
 
+fn a2a_error_reason(rank: Option<u8>, config: &Config) -> &'static str {
+    if dam_mode(config) && rank.is_some() {
+        A2A_ERROR_REASON_NOT_DAM_COVERED
+    } else {
+        A2A_ERROR_REASON
+    }
+}
+
 fn a2a_error_info(disclose: bool, rank: Option<u8>, offending: &[ColumnRank], config: &Config) -> Value {
     let mut metadata = serde_json::Map::new();
     if disclose {
@@ -493,7 +593,7 @@ fn a2a_error_info(disclose: bool, rank: Option<u8>, offending: &[ColumnRank], co
     }
     serde_json::json!({
         "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-        "reason": A2A_ERROR_REASON,
+        "reason": a2a_error_reason(rank, config),
         "domain": A2A_ERROR_DOMAIN,
         "metadata": Value::Object(metadata),
     })
@@ -515,7 +615,7 @@ fn a2a_jsonrpc_block_response(
 
     let data = match version {
         A2aVersion::V1_0 => Some(serde_json::json!([a2a_error_info(disclose, rank, offending, config)])),
-        A2aVersion::V0_3 if disclose => Some(Value::String(A2A_ERROR_REASON.to_string())),
+        A2aVersion::V0_3 if disclose => Some(Value::String(a2a_error_reason(rank, config).to_string())),
         A2aVersion::V0_3 => None,
     };
     if let Some(data) = data {
@@ -851,20 +951,102 @@ async fn fetch_cdgc_max_rank(client: &HttpClient, config: &Config, clock: &Clock
     let columns: Vec<ColumnRank> = column_ids
         .iter()
         .map(|column_id| {
-            let rank = column_to_classifications
+            let classifications: Vec<ClassificationRank> = column_to_classifications
                 .get(column_id)
                 .into_iter()
                 .flatten()
-                .filter_map(|classification_id| classification_to_rank.get(classification_id).copied())
-                .max()
-                .unwrap_or(0);
+                .filter_map(|id| classification_to_rank.get(id).map(|&rank| ClassificationRank { id: id.clone(), rank }))
+                .collect();
+            let rank = classifications.iter().map(|c| c.rank).max().unwrap_or(0);
             let name = column_names.get(column_id).cloned().unwrap_or_else(|| column_id.clone());
-            ColumnRank { name, rank }
+            ColumnRank { name, rank, classifications }
         })
         .collect();
     let max_rank = columns.iter().map(|c| c.rank).max().unwrap_or(0);
 
-    Ok(RankOutcome { rank: max_rank, columns })
+    // DAM coverage -- only in ALLOW_IF_DAM_COVERED mode, and only when something is above the
+    // ceiling (otherwise coverage can't change the decision, so skip the two extra calls).
+    let ceiling = rank_of(&config.max_allowed_classification).unwrap_or(2);
+    let dam_covered = if dam_mode(config) && max_rank > ceiling {
+        fetch_dam_coverage(client, config, clock, &authorization, &login.org_id, start, per_call_ms).await?
+    } else {
+        Vec::new()
+    };
+
+    Ok(RankOutcome { rank: max_rank, columns, dam_covered })
+}
+
+async fn fetch_dam_list(
+    client: &HttpClient,
+    config: &Config,
+    authorization: &str,
+    org_id: &str,
+    resource: &str,
+    timeout: Duration,
+) -> Result<Value> {
+    let path = format!("/data360/dam/api/v1/{resource}?offset=0&limit={DAM_LIST_PAGE_SIZE}");
+    let response = client
+        .request(&config.cdgc_base_api_url)
+        .path(&path)
+        .headers(vec![
+            ("Authorization", authorization),
+            ("X-INFA-ORG-ID", org_id),
+            ("Accept", "application/json"),
+        ])
+        .timeout(timeout)
+        .get()
+        .await
+        .map_err(|err| anyhow!("DAM {resource} fetch failed: {err}"))?;
+    if response.status_code() >= 300 {
+        // 401/403 here usually means the service account lacks DAM read access.
+        return Err(anyhow!("DAM {resource} fetch returned status {}", response.status_code()));
+    }
+    let body: Value = serde_json::from_slice(response.body())
+        .map_err(|err| anyhow!("Failed to parse DAM {resource} response: {err}"))?;
+    if let (items, Some(total)) = dam::page_counts(&body) {
+        if (items as u64) < total {
+            logger::warn!(
+                "DAM {resource}: read {items} of {total} (first page only); classifications covered only by later pages will be treated as not covered"
+            );
+        }
+    }
+    Ok(body)
+}
+
+/// Reads DAM data protections + de-identification policies and returns the classification ids
+/// an active, enforced policy masks. A failure fails the whole refresh (the usual fail-open /
+/// unknown posture then applies) rather than caching "nothing is covered".
+async fn fetch_dam_coverage(
+    client: &HttpClient,
+    config: &Config,
+    clock: &Clock,
+    authorization: &str,
+    org_id: &str,
+    start: SystemTime,
+    per_call_ms: i64,
+) -> Result<Vec<String>> {
+    let mut bodies = Vec::with_capacity(2);
+    for resource in ["data-protections", "data-deidentifications"] {
+        let timeout = next_call_timeout(per_call_ms, elapsed_ms(start, clock.now())).ok_or_else(|| {
+            anyhow!("CDGC refresh exceeded {CDGC_REFRESH_BUDGET_MS}ms latency budget before DAM {resource} fetch")
+        })?;
+        bodies.push(fetch_dam_list(client, config, authorization, org_id, resource, timeout).await?);
+    }
+    let protections = dam::parse_protections(&bodies[0]);
+    let methods = dam_enforcement_methods(config);
+    let policy_ids = dam_policy_ids(config);
+    let today = dam::civil_date(unix_seconds(clock.now()));
+    let filter = dam::CoverageFilter { policy_ids: &policy_ids, enforcement_methods: &methods, today: &today };
+    let coverage = dam::coverage(&bodies[1], &protections, &filter);
+    logger::info!(
+        "DAM coverage: counted policies {:?}; skipped {:?}; {} classification(s) covered",
+        coverage.counted_policies,
+        coverage.skipped_policies,
+        coverage.covered.len()
+    );
+    let mut covered: Vec<String> = coverage.covered.into_iter().collect();
+    covered.sort();
+    Ok(covered)
 }
 
 /// The core lazy/TTL cache-aside logic -- structurally identical to dq-gate-policy's
@@ -924,7 +1106,12 @@ async fn resolve_max_rank<S: DataStorage>(
                 config.governed_column_ids,
                 rank_label(outcome.rank)
             );
-            let fresh = CachedRank { rank: outcome.rank, timestamp: now, columns: outcome.columns };
+            let fresh = CachedRank {
+                rank: outcome.rank,
+                timestamp: now,
+                columns: outcome.columns,
+                dam_covered: outcome.dam_covered,
+            };
             write_cached_rank(rank_store, &key, &fresh).await;
             Some(fresh)
         }
@@ -960,12 +1147,12 @@ async fn request_filter<S: DataStorage>(
     let request_method = state.handler().header(":method").unwrap_or_default();
     if !request_method.eq_ignore_ascii_case("POST") {
         logger::debug!("Non-POST request ('{request_method}'); passing through ungated");
-        return Flow::Continue(ClassificationGateData::Evaluated { rank: None, status: "skipped" });
+        return Flow::Continue(ClassificationGateData::Evaluated { rank: None, status: "skipped", dam_covered_columns: None });
     }
     let content_type = state.handler().header("content-type").unwrap_or_default();
     if !content_type.to_ascii_lowercase().contains("application/json") {
         logger::debug!("Non-JSON content-type ('{content_type}'); passing through ungated");
-        return Flow::Continue(ClassificationGateData::Evaluated { rank: None, status: "skipped" });
+        return Flow::Continue(ClassificationGateData::Evaluated { rank: None, status: "skipped", dam_covered_columns: None });
     }
 
     let body = if state.contains_body() {
@@ -980,12 +1167,12 @@ async fn request_filter<S: DataStorage>(
                 logger::debug!(
                     "Notification-style request '{method}' (no response permitted); passing through ungated"
                 );
-                return Flow::Continue(ClassificationGateData::Evaluated { rank: None, status: "skipped" });
+                return Flow::Continue(ClassificationGateData::Evaluated { rank: None, status: "skipped", dam_covered_columns: None });
             }
             match classify_jsonrpc_method(&method) {
                 RequestClass::Exempt => {
                     logger::info!("Method '{method}' is exempt from classification gating, passing through");
-                    return Flow::Continue(ClassificationGateData::Evaluated { rank: None, status: "skipped" });
+                    return Flow::Continue(ClassificationGateData::Evaluated { rank: None, status: "skipped", dam_covered_columns: None });
                 }
                 RequestClass::Gated(protocol) => (protocol, rpc_id),
             }
@@ -999,7 +1186,7 @@ async fn request_filter<S: DataStorage>(
                 logger::debug!(
                     "Request is neither a JSON-RPC 2.0 call nor an A2A REST message-send binding; passing through ungated"
                 );
-                return Flow::Continue(ClassificationGateData::Evaluated { rank: None, status: "skipped" });
+                return Flow::Continue(ClassificationGateData::Evaluated { rank: None, status: "skipped", dam_covered_columns: None });
             }
         }
     };
@@ -1030,8 +1217,42 @@ async fn request_filter<S: DataStorage>(
                     "No classification result available yet for governed columns '{}'; passing through per blockOnUnknownClassification=false",
                     config.governed_column_ids
                 );
-                Flow::Continue(ClassificationGateData::Evaluated { rank: None, status: "unknown" })
+                Flow::Continue(ClassificationGateData::Evaluated { rank: None, status: "unknown", dam_covered_columns: None })
             }
+        }
+        Some(rank) if rank > ceiling && dam_mode(config) => {
+            // `rank` comes from `cached`, so this can't miss; fail closed rather than panic if it does.
+            let Some(cached) = cached else {
+                return Flow::Break(build_block_response(protocol, rpc_id, Some(rank), &[], config));
+            };
+            let uncovered = uncovered_above_ceiling(&cached, ceiling);
+            if uncovered.is_empty() {
+                let covered_columns = cached
+                    .columns
+                    .iter()
+                    .filter(|c| c.rank > ceiling)
+                    .map(|c| c.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                logger::info!(
+                    "Allowing request: governed columns above maxAllowedClassification {} are covered by DAM ({covered_columns})",
+                    config.max_allowed_classification
+                );
+                return Flow::Continue(ClassificationGateData::Evaluated {
+                    rank: disclose.then_some(rank),
+                    status: "ok",
+                    dam_covered_columns: disclose.then_some(covered_columns),
+                });
+            }
+            logger::warn!(
+                "Blocking request: governed columns '{}' above maxAllowedClassification {} are not covered by an active DAM policy (uncovered: {})",
+                config.governed_column_ids,
+                config.max_allowed_classification,
+                uncovered.iter().map(|c| format!("{} [{}]", c.name, rank_label(c.rank))).collect::<Vec<_>>().join(", ")
+            );
+            violations.generate_policy_violation();
+            let offending = if disclose { uncovered } else { Vec::new() };
+            Flow::Break(build_block_response(protocol, rpc_id, Some(rank), &offending, config))
         }
         Some(rank) if rank > ceiling => {
             let offending: Vec<ColumnRank> = cached
@@ -1047,16 +1268,23 @@ async fn request_filter<S: DataStorage>(
             violations.generate_policy_violation();
             Flow::Break(build_block_response(protocol, rpc_id, Some(rank), &offending, config))
         }
-        Some(rank) => Flow::Continue(ClassificationGateData::Evaluated { rank: disclose.then_some(rank), status: "ok" }),
+        Some(rank) => Flow::Continue(ClassificationGateData::Evaluated {
+            rank: disclose.then_some(rank),
+            status: "ok",
+            dam_covered_columns: None,
+        }),
     }
 }
 
 async fn response_filter(response_state: ResponseState, request_data: RequestData<ClassificationGateData>) {
     let headers_state = response_state.into_headers_state().await;
 
-    if let RequestData::Continue(ClassificationGateData::Evaluated { rank, status }) = request_data {
+    if let RequestData::Continue(ClassificationGateData::Evaluated { rank, status, dam_covered_columns }) = request_data {
         if let Some(rank) = rank {
             headers_state.handler().set_header(HEADER_CLASSIFICATION_RANK, rank_label(rank));
+        }
+        if let Some(columns) = dam_covered_columns {
+            headers_state.handler().set_header(HEADER_DAM_COVERED_COLUMNS, &columns);
         }
         headers_state.handler().set_header(HEADER_CLASSIFICATION_STATUS, status);
     }
@@ -1941,6 +2169,293 @@ mod test {
         let path = jwt_path.borrow();
         assert!(path.contains("client_id=idmc_api"), "jwt path missing client_id: {path}");
         assert!(path.contains("nonce="), "jwt path missing nonce: {path}");
+    }
+
+    // ── aboveCeilingAction: ALLOW_IF_DAM_COVERED ─────────────────────────────────────────────
+
+    /// A live-shaped DAM policy (`{items, ...}` envelope, Published, enabled) whose single rule
+    /// applies `protection` to each of `classifications`.
+    fn dam_policy(enforcement: &str, classifications: &[&str], protection: &str) -> Value {
+        json!({
+            "id": "dam-clinic-north", "name": "Clinic North intake", "externalId": "DAM-1",
+            "enabled": true, "assetLifecycle": "Published", "enforcementMethod": [enforcement],
+            "effectiveDate": null, "endDate": null, "condition": null, "precedenceTier": "tier-1",
+            "dataDeIdentificationRules": [{
+                "ruleId": "r-1", "ruleName": "Everyone", "rank": 1, "enabled": true, "condition": null,
+                "cellLevelProtections": [],
+                "fieldLevelProtections": classifications.iter().map(|cls| json!({
+                    "dataProtectionInternalId": protection,
+                    "fieldLocatorQuery": { "dialect": "basic-object-locator", "version": "1.0",
+                        "query": { "path": "cdgc::dataelement.classifications[*].id", "value": cls } }
+                })).collect::<Vec<_>>()
+            }]
+        })
+    }
+
+    fn dam_protections() -> Value {
+        json!({ "items": [
+            { "id": "p-redact", "name": "Redact with NULL", "dataProtectionTechniques": [
+                { "dataProtectionTechniqueType": "REDACT_WITH_NULL_FUNCTION", "appliesToDataType": "UNKNOWN" }] },
+            { "id": "p-retain", "name": "Retain value", "dataProtectionTechniques": [
+                { "dataProtectionTechniqueType": "REDACT_WITH_NULL_FUNCTION", "appliesToDataType": "UNKNOWN" },
+                { "dataProtectionTechniqueType": "RETAIN_FUNCTION", "appliesToDataType": "STRING" }] }
+        ], "offset": 0, "limit": 500, "totalCount": 2 })
+    }
+
+    /// CDGC classifications for `columns` (column, classification, sensitivity) plus the two DAM
+    /// list endpoints. `dam_status` != 200 fails both DAM reads. `dam_calls` counts DAM GETs.
+    fn dam_backend(
+        columns: &[(&str, &str, &'static str)],
+        policies: Vec<Value>,
+        dam_status: u32,
+        dam_calls: Rc<RefCell<u32>>,
+    ) -> impl Fn(UnitHttpRequest) -> UnitHttpResponse {
+        let column_map: HashMap<String, Vec<String>> =
+            columns.iter().map(|(col, cls, _)| (col.to_string(), vec![cls.to_string()])).collect();
+        let sensitivity_map: HashMap<String, &'static str> =
+            columns.iter().map(|(_, cls, sensitivity)| (cls.to_string(), *sensitivity)).collect();
+        let catalog = cdgc_classification_backend(
+            Rc::new(RefCell::new(column_map)),
+            Rc::new(RefCell::new(sensitivity_map)),
+            Rc::new(RefCell::new(0)),
+            Rc::new(RefCell::new(0)),
+        );
+        let policies = json!({ "items": policies, "offset": 0, "limit": 500, "totalCount": policies.len() });
+        move |req: UnitHttpRequest| {
+            let path = req.header(":path").unwrap_or_default().to_string();
+            if !path.starts_with("/data360/dam/api/v1/") {
+                return catalog(req);
+            }
+            *dam_calls.borrow_mut() += 1;
+            assert_eq!(req.header("authorization"), Some("Bearer test-jwt"));
+            assert_eq!(req.header("x-infa-org-id"), Some("org-1"));
+            if dam_status != 200 {
+                return UnitHttpResponse::new(dam_status);
+            }
+            if path.starts_with("/data360/dam/api/v1/data-protections?") {
+                UnitHttpResponse::new(200).with_body(dam_protections().to_string())
+            } else if path.starts_with("/data360/dam/api/v1/data-deidentifications?") {
+                UnitHttpResponse::new(200).with_body(policies.to_string())
+            } else {
+                UnitHttpResponse::new(404)
+            }
+        }
+    }
+
+    fn dam_config(columns: &[&str], overrides: Value) -> String {
+        let mut base: Value = serde_json::from_str(&config_with_columns(columns, "MEDIUM")).unwrap();
+        base["aboveCeilingAction"] = json!("ALLOW_IF_DAM_COVERED");
+        for (key, value) in overrides.as_object().unwrap() {
+            base[key] = value.clone();
+        }
+        base.to_string()
+    }
+
+    type UpstreamFn = fn(UnitHttpRequest) -> UnitHttpResponse;
+
+    fn upstream_ok(_req: UnitHttpRequest) -> UnitHttpResponse {
+        UnitHttpResponse::new(200)
+    }
+
+    struct DamHarness {
+        tester: pdk_unit::UnitTest,
+        backend: Rc<TraceBackend<UpstreamFn>>,
+        dam_calls: Rc<RefCell<u32>>,
+    }
+
+    fn dam_harness(config: String, columns: &[(&str, &str, &'static str)], policies: Vec<Value>, dam_status: u32) -> DamHarness {
+        let dam_calls = Rc::new(RefCell::new(0));
+        let backend = Rc::new(TraceBackend::new(upstream_ok as UpstreamFn));
+        let tester = UnitTestBuilder::default()
+            .with_config(config)
+            .with_backend(Rc::clone(&backend))
+            .with_http_upstream_from_authority("cdgclogin", cdgc_login_backend(Rc::new(RefCell::new(0))))
+            .with_http_upstream_from_authority("cdgcapi", dam_backend(columns, policies, dam_status, Rc::clone(&dam_calls)))
+            .with_entrypoint(super::configure);
+        DamHarness { tester, backend, dam_calls }
+    }
+
+    const SSN_HIGH: (&str, &str, &str) = (SSN_COL, SSN_CLS, "HIGH");
+    const DOB_HIGH: (&str, &str, &str) = (DOB_COL, DOB_CLS, "HIGH");
+    const PATIENT_ID_MEDIUM: (&str, &str, &str) = (PATIENT_ID_COL, PATIENT_ID_CLS, "MEDIUM");
+
+    #[test]
+    fn dam_covered_column_above_ceiling_is_allowed_and_cached() {
+        let mut h = dam_harness(
+            dam_config(&[SSN_COL, PATIENT_ID_COL], json!({})),
+            &[SSN_HIGH, PATIENT_ID_MEDIUM],
+            vec![dam_policy("PUSHDOWN", &[SSN_CLS], "p-redact")],
+            200,
+        );
+
+        let response = h.tester.request(mcp_request(1));
+        assert_eq!(response.status_code(), 200);
+        assert_eq!(response.header("x-classification-gate-status"), Some("ok"));
+        assert_eq!(response.header("x-classification-gate-rank"), None);
+        assert_eq!(response.header("x-classification-gate-dam-covered"), None, "not disclosed by default");
+        assert!(h.backend.next().is_some(), "a DAM-covered call must reach upstream");
+        assert_eq!(*h.dam_calls.borrow(), 2, "data-protections + data-deidentifications");
+
+        let again = h.tester.request(mcp_request(2));
+        assert_eq!(again.header("x-classification-gate-status"), Some("ok"));
+        assert_eq!(*h.dam_calls.borrow(), 2, "coverage is cached with the classifications");
+    }
+
+    #[test]
+    fn dam_uncovered_column_is_blocked_with_generic_dam_message() {
+        let mut h = dam_harness(
+            dam_config(&[SSN_COL], json!({})),
+            &[SSN_HIGH],
+            vec![dam_policy("PUSHDOWN", &[PATIENT_ID_CLS], "p-redact")],
+            200,
+        );
+
+        let response = h.tester.request(mcp_request(7));
+        assert_eq!(response.header("x-classification-gate-status"), Some("blocked"));
+        let body: Value = serde_json::from_slice(response.body()).unwrap();
+        assert_eq!(body["error"]["code"], -32011);
+        let msg = body["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("not governed by Data Access Management"), "got: {msg}");
+        assert!(!msg.contains("HIGH") && !msg.contains("SSN"), "must not leak details: {msg}");
+        assert!(h.backend.next().is_none());
+    }
+
+    #[test]
+    fn dam_partial_coverage_blocks_and_discloses_only_uncovered_columns() {
+        let mut h = dam_harness(
+            dam_config(&[SSN_COL, DOB_COL], json!({ "discloseClassificationDetails": true })),
+            &[SSN_HIGH, DOB_HIGH],
+            vec![dam_policy("PUSHDOWN", &[SSN_CLS], "p-redact")],
+            200,
+        );
+
+        let response = h.tester.request(mcp_request(1));
+        assert_eq!(response.header("x-classification-gate-status"), Some("blocked"));
+        assert_eq!(response.header("x-classification-gate-columns"), Some("DATE_OF_BIRTH"));
+        let body: Value = serde_json::from_slice(response.body()).unwrap();
+        let msg = body["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("not covered by an active Data Access Management policy"), "got: {msg}");
+        assert!(msg.contains("DATE_OF_BIRTH [HIGH]") && !msg.contains("SSN ["), "got: {msg}");
+        assert!(h.backend.next().is_none());
+    }
+
+    #[test]
+    fn dam_full_coverage_discloses_covered_columns_header() {
+        let mut h = dam_harness(
+            dam_config(&[SSN_COL, DOB_COL], json!({ "discloseClassificationDetails": true })),
+            &[SSN_HIGH, DOB_HIGH],
+            vec![dam_policy("PUSHDOWN", &[SSN_CLS, DOB_CLS], "p-redact")],
+            200,
+        );
+
+        let response = h.tester.request(mcp_request(1));
+        assert_eq!(response.header("x-classification-gate-status"), Some("ok"));
+        assert_eq!(response.header("x-classification-gate-rank"), Some("HIGH"));
+        let covered = response.header("x-classification-gate-dam-covered").unwrap_or_default();
+        assert!(covered.contains("SSN") && covered.contains("DATE_OF_BIRTH"), "got: {covered}");
+    }
+
+    #[test]
+    fn dam_on_query_policy_needs_explicit_enforcement_method() {
+        let policies = || vec![dam_policy("ON_QUERY", &[SSN_CLS], "p-redact")];
+
+        let mut default = dam_harness(dam_config(&[SSN_COL], json!({})), &[SSN_HIGH], policies(), 200);
+        assert_eq!(default.tester.request(mcp_request(1)).header("x-classification-gate-status"), Some("blocked"));
+
+        let mut opted_in = dam_harness(
+            dam_config(&[SSN_COL], json!({ "damEnforcementMethods": "PUSHDOWN, on_query" })),
+            &[SSN_HIGH],
+            policies(),
+            200,
+        );
+        assert_eq!(opted_in.tester.request(mcp_request(1)).header("x-classification-gate-status"), Some("ok"));
+    }
+
+    #[test]
+    fn dam_retain_protection_and_policy_id_filter_are_not_coverage() {
+        let mut retain = dam_harness(
+            dam_config(&[SSN_COL], json!({})),
+            &[SSN_HIGH],
+            vec![dam_policy("PUSHDOWN", &[SSN_CLS], "p-retain")],
+            200,
+        );
+        assert_eq!(retain.tester.request(mcp_request(1)).header("x-classification-gate-status"), Some("blocked"));
+
+        let mut filtered = dam_harness(
+            dam_config(&[SSN_COL], json!({ "damPolicyIds": "some-other-policy" })),
+            &[SSN_HIGH],
+            vec![dam_policy("PUSHDOWN", &[SSN_CLS], "p-redact")],
+            200,
+        );
+        assert_eq!(filtered.tester.request(mcp_request(1)).header("x-classification-gate-status"), Some("blocked"));
+
+        let mut by_external_id = dam_harness(
+            dam_config(&[SSN_COL], json!({ "damPolicyIds": "dam-1" })),
+            &[SSN_HIGH],
+            vec![dam_policy("PUSHDOWN", &[SSN_CLS], "p-redact")],
+            200,
+        );
+        assert_eq!(by_external_id.tester.request(mcp_request(1)).header("x-classification-gate-status"), Some("ok"));
+    }
+
+    #[test]
+    fn dam_read_failure_fails_closed_on_cold_cache() {
+        let mut h = dam_harness(
+            dam_config(&[SSN_COL], json!({})),
+            &[SSN_HIGH],
+            vec![dam_policy("PUSHDOWN", &[SSN_CLS], "p-redact")],
+            403,
+        );
+
+        let response = h.tester.request(mcp_request(1));
+        assert_eq!(response.header("x-classification-gate-status"), Some("blocked"));
+        let body: Value = serde_json::from_slice(response.body()).unwrap();
+        assert_eq!(body["error"]["code"], -32011);
+        assert!(h.backend.next().is_none(), "no DAM answer must never mean allow");
+    }
+
+    #[test]
+    fn dam_is_not_read_at_or_below_ceiling_or_in_block_mode() {
+        let mut below = dam_harness(dam_config(&[PATIENT_ID_COL], json!({})), &[PATIENT_ID_MEDIUM], vec![], 200);
+        assert_eq!(below.tester.request(mcp_request(1)).header("x-classification-gate-status"), Some("ok"));
+        assert_eq!(*below.dam_calls.borrow(), 0);
+
+        let mut block_mode = dam_harness(
+            dam_config(&[SSN_COL], json!({ "aboveCeilingAction": "BLOCK" })),
+            &[SSN_HIGH],
+            vec![dam_policy("PUSHDOWN", &[SSN_CLS], "p-redact")],
+            200,
+        );
+        let response = block_mode.tester.request(mcp_request(1));
+        assert_eq!(response.header("x-classification-gate-status"), Some("blocked"));
+        let body: Value = serde_json::from_slice(response.body()).unwrap();
+        assert!(!body["error"]["message"].as_str().unwrap().contains("Data Access Management"));
+        assert_eq!(*block_mode.dam_calls.borrow(), 0, "BLOCK mode never reads DAM");
+    }
+
+    #[test]
+    fn dam_a2a_rest_block_reports_not_dam_covered_reason() {
+        let mut h = dam_harness(dam_config(&[SSN_COL], json!({})), &[SSN_HIGH], vec![], 200);
+
+        let response = h.tester.request(a2a_rest_send());
+        assert_eq!(response.status_code(), 403);
+        let body: Value = serde_json::from_slice(response.body()).unwrap();
+        assert_eq!(body["error"]["details"][0]["reason"], "CLASSIFICATION_NOT_DAM_COVERED");
+        assert!(h.backend.next().is_none());
+    }
+
+    #[test]
+    fn dam_settings_are_part_of_the_cache_key() {
+        let cfg = |overrides: Value| -> super::Config { serde_json::from_str(&dam_config(&["a"], overrides)).unwrap() };
+        let block: super::Config = serde_json::from_str(&config_with_columns(&["a"], "MEDIUM")).unwrap();
+        let dam = cfg(json!({}));
+        assert_ne!(super::rank_cache_key(&dam), super::rank_cache_key(&block));
+        assert_ne!(super::rank_cache_key(&dam), super::rank_cache_key(&cfg(json!({ "damEnforcementMethods": "ON_QUERY" }))));
+        assert_ne!(super::rank_cache_key(&dam), super::rank_cache_key(&cfg(json!({ "damPolicyIds": "x" }))));
+        assert_eq!(
+            super::rank_cache_key(&cfg(json!({ "damPolicyIds": "x,y" }))),
+            super::rank_cache_key(&cfg(json!({ "damPolicyIds": " y , x " })))
+        );
     }
 
     #[test]

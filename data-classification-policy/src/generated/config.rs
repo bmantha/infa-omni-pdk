@@ -1,6 +1,8 @@
 use serde::Deserialize;
 #[derive(Deserialize, Clone, Debug)]
 pub struct Config {
+    #[serde(alias = "aboveCeilingAction")]
+    pub above_ceiling_action: Option<String>,
     #[serde(alias = "blockOnUnknownClassification")]
     pub block_on_unknown_classification: Option<bool>,
     #[serde(
@@ -17,6 +19,10 @@ pub struct Config {
     pub cdgc_org_password: String,
     #[serde(alias = "cdgcOrgUsername")]
     pub cdgc_org_username: String,
+    #[serde(alias = "damEnforcementMethods")]
+    pub dam_enforcement_methods: Option<String>,
+    #[serde(alias = "damPolicyIds")]
+    pub dam_policy_ids: Option<String>,
     #[serde(alias = "discloseClassificationDetails")]
     pub disclose_classification_details: Option<bool>,
     #[serde(alias = "distributed")]

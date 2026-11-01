@@ -10,8 +10,10 @@ metadata:
       classifications (core.sensitivity: LOW/MEDIUM/HIGH) of one or more governed columns a
       route can return. The worst (highest-rank) classification across every governed column
       is compared against a per-route ceiling; the whole call is blocked, not redacted, when
-      it is exceeded. Classifications are cached and refreshed lazily, so most requests are a
-      fast local read.
+      it is exceeded -- or, with aboveCeilingAction ALLOW_IF_DAM_COVERED, allowed when every
+      classification above the ceiling is masked by an active CDGC Data Access Management
+      policy. Classifications are cached and refreshed lazily, so most requests are a fast
+      local read.
     metadata/capabilities/injectionPoint: inbound
     metadata/capabilities/assetTypes: mcp,a2a,a2a_v1
     metadata/interfaceScope: api,resource
@@ -69,6 +71,34 @@ spec:
         worst-case classification rank across every column in governedColumnIds exceeds this
         ceiling, the request is rejected before it reaches the upstream MCP server or A2A
         agent; at or below the ceiling it is allowed.
+    aboveCeilingAction:
+      type: string
+      default: BLOCK
+      enum:
+        - BLOCK
+        - ALLOW_IF_DAM_COVERED
+      description: >-
+        What happens when a governed column is above maxAllowedClassification. BLOCK (default)
+        rejects the call. ALLOW_IF_DAM_COVERED allows it only if every classification above the
+        ceiling is masked by an active CDGC Data Access Management (DAM) policy: enabled,
+        Published, in effect, using one of damEnforcementMethods, and with a field-level
+        protection that never retains the value. Masking is left to the DAM enforcement point
+        (e.g. Snowflake via pushdown); this policy does not rewrite responses. Requires the
+        service account to have DAM read access, and adds two DAM list reads to each refresh.
+    damEnforcementMethods:
+      type: string
+      default: PUSHDOWN
+      description: >-
+        Comma-separated DAM enforcement methods that count as coverage (ALLOW_IF_DAM_COVERED
+        only). Compared case- and separator-insensitively against each policy's
+        enforcementMethod. Default PUSHDOWN, i.e. the data source itself masks for every
+        client. Add ON_QUERY only if an on-query enforcement point sits in this route's data
+        path.
+    damPolicyIds:
+      type: string
+      description: >-
+        Optional comma-separated DAM policy ids, external ids or names that count as coverage
+        (ALLOW_IF_DAM_COVERED only). Empty = every policy in the org.
     refreshIntervalSeconds:
       type: integer
       default: 86400

@@ -499,3 +499,59 @@ async fn a2a_housekeeping_method_passes_through_without_calling_cdgc() -> anyhow
 
     Ok(())
 }
+
+#[pdk_test]
+async fn dam_covered_high_column_is_allowed_and_coverage_survives_the_flex_cache() -> anyhow::Result<()> {
+    // aboveCeilingAction: ALLOW_IF_DAM_COVERED on a real Flex: a HIGH column above a MEDIUM
+    // ceiling is allowed because a Published, PUSHDOWN DAM policy redacts its classification. The
+    // second request must be served from DataStorage, which round-trips the 1.1.0 cache record
+    // (per-classification ranks + DAM coverage) through Flex's bincode storage.
+    let config = policy_config_with("MEDIUM", json!({ "aboveCeilingAction": "ALLOW_IF_DAM_COVERED" }));
+    let (_composite, flex_url, mock_server) = compose_with_policy(config).await?;
+
+    let (_login, _jwt, hop1, _hop2) = mock_cdgc(&mock_server, "HIGH").await;
+    let protections = mock_server
+        .mock_async(|when, then| {
+            when.method(httpmock::Method::GET).path("/data360/dam/api/v1/data-protections");
+            then.status(200).json_body(json!({ "items": [{ "id": "p-redact", "name": "Redact",
+                "dataProtectionTechniques": [{ "dataProtectionTechniqueType": "REDACT_WITH_NULL_FUNCTION",
+                                               "appliesToDataType": "UNKNOWN" }] }],
+                "offset": 0, "limit": 500, "totalCount": 1 }));
+        })
+        .await;
+    let policies = mock_server
+        .mock_async(|when, then| {
+            when.method(httpmock::Method::GET).path("/data360/dam/api/v1/data-deidentifications");
+            then.status(200).json_body(json!({ "items": [{
+                "id": "dam-1", "name": "Clinic North intake", "enabled": true, "assetLifecycle": "Published",
+                "enforcementMethod": ["PUSHDOWN"], "effectiveDate": null, "endDate": null, "condition": null,
+                "dataDeIdentificationRules": [{ "ruleName": "Everyone", "rank": 1, "enabled": true, "condition": null,
+                    "fieldLevelProtections": [{ "dataProtectionInternalId": "p-redact",
+                        "fieldLocatorQuery": { "query": { "path": "cdgc::dataelement.classifications[*].id",
+                                                          "value": CLASSIFICATION_ID } } }] }] }],
+                "offset": 0, "limit": 500, "totalCount": 1 }));
+        })
+        .await;
+    let mcp = mock_server
+        .mock_async(|when, then| {
+            when.method(httpmock::Method::POST).path_contains("/mcp");
+            then.status(200)
+                .json_body(json!({"jsonrpc": "2.0", "id": 1, "result": {"ok": true}}));
+        })
+        .await;
+
+    let client = reqwest::Client::new();
+    for id in [1, 2] {
+        let response = client.post(format!("{flex_url}/mcp")).json(&mcp_request(id)).send().await?;
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers().get("x-classification-gate-status").unwrap(), "ok");
+        assert_eq!(response.json::<Value>().await?["result"]["ok"], true);
+    }
+
+    hop1.assert_hits_async(1).await;
+    protections.assert_hits_async(1).await;
+    policies.assert_hits_async(1).await;
+    mcp.assert_hits_async(2).await;
+
+    Ok(())
+}

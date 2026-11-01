@@ -14,7 +14,7 @@ spec:
             destinationPath: /mcp/
   policies:
     - policyRef:
-        name: data-classification-policy-flex-v1-0 # Overridden during 'make run' execution
+        name: data-classification-policy-flex-v1-1 # Overridden during 'make run' execution
         namespace: default
       config:
         # Points at the local cdgclogin/cdgcapi mock containers (see mocks/mock_server.py). To
