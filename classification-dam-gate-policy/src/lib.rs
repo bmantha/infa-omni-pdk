@@ -20,6 +20,7 @@
 //! Runtime design (cache-aside in PDK DataStorage, single-flight refresh lock, ~10s budget on
 //! the inline CDGC chain, fail-closed defaults, MCP/A2A request classification and rejection
 //! shapes) is inherited from data-classification-policy / dq-gate-policy.
+mod claims;
 mod dam;
 mod generated;
 mod mask;
@@ -1208,7 +1209,11 @@ async fn request_filter<S: DataStorage>(
 
     let groups_header = config.caller_groups_header.as_deref().unwrap_or(DEFAULT_GROUPS_HEADER);
     let usage_header = config.usage_context_header.as_deref().unwrap_or(DEFAULT_USAGE_HEADER);
-    let ctx = CallerContext::from_header_values(state.handler().header(groups_header), state.handler().header(usage_header));
+    let mut ctx = CallerContext::from_header_values(state.handler().header(groups_header), state.handler().header(usage_header));
+    if let Some(claim) = config.caller_groups_claim.as_deref().filter(|c| !c.is_empty()) {
+        // Verified-identity mode: the header is never consulted (a client could forge it).
+        ctx.groups = claims::groups_from_authorization(state.handler().header("authorization").as_deref(), claim);
+    }
 
     let decision = match resolve_governance(client, config, store, lock_store, clock).await {
         Some(gov) => decide(&gov, config, &ctx),

@@ -3,6 +3,8 @@ use serde::Deserialize;
 pub struct Config {
     #[serde(alias = "blockOnUnknown")]
     pub block_on_unknown: Option<bool>,
+    #[serde(alias = "callerGroupsClaim")]
+    pub caller_groups_claim: Option<String>,
     #[serde(alias = "callerGroupsHeader")]
     pub caller_groups_header: Option<String>,
     #[serde(

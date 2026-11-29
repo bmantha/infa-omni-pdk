@@ -94,6 +94,16 @@ spec:
         rule conditions on context::principal.groups. Must be set by a TRUSTED upstream policy
         (e.g. JWT Validation mapping a groups claim) -- the policy strips any client-supplied
         value only if you place it after that policy; never trust a raw client header.
+    callerGroupsClaim:
+      type: string
+      description: >-
+        Realistic identity mode. Name of a claim (array of strings or comma-separated string; a
+        dotted path such as realm_access.roles is accepted) in the request's `Authorization:
+        Bearer` JWT that carries the caller's groups, matched against DAM rule conditions on
+        context::principal.groups. When set, callerGroupsHeader is IGNORED, so a client cannot
+        assert its own groups; a missing or malformed token means no groups (anonymous), which DAM
+        redacts by default. The token is decoded but NOT verified here: place a JWT validation
+        policy (signature/JWKS, iss, aud, exp) BEFORE this policy, or the claim can be forged.
     usageContextHeader:
       type: string
       default: x-dam-usage-context

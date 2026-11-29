@@ -158,7 +158,7 @@ fn cdgc_backend(policies: Value, dam_calls: Rc<RefCell<u32>>) -> impl Fn(UnitHtt
         let path = req.header(":path").unwrap_or_default();
         if path.starts_with("/data360/dam/api/v1/") {
             *dam_calls.borrow_mut() += 1;
-            assert_eq!(req.header("authorization").as_deref(), Some("Bearer jwt"));
+            assert_eq!(req.header("authorization"), Some("Bearer jwt"));
             let body = if path.starts_with("/data360/dam/api/v1/precedence-tiers") {
                 json!({ "data": [ { "id": "tier-1", "rank": 1 } ] })
             } else if path.starts_with("/data360/dam/api/v1/data-protections") {
@@ -222,9 +222,11 @@ fn cdgc_backend(policies: Value, dam_calls: Rc<RefCell<u32>>) -> impl Fn(UnitHtt
     }
 }
 
+type Upstream = TraceBackend<fn(UnitHttpRequest) -> UnitHttpResponse>;
+
 struct Harness {
     tester: pdk_unit::UnitTest,
-    backend: Rc<TraceBackend<fn(UnitHttpRequest) -> UnitHttpResponse>>,
+    backend: Rc<Upstream>,
     logins: Rc<RefCell<u32>>,
     dam_calls: Rc<RefCell<u32>>,
 }
@@ -321,7 +323,7 @@ fn salesforce_hosted_mcp_soql_response_shape_is_de_identified_per_record() {
     for (record, original) in records.iter().zip(["P-10293", "P-20481"]) {
         assert_eq!(record["Visit_Reason__c"], Value::Null);
         assert_ne!(record["Patient_ID__c"], original);
-        assert_eq!(record["Name"].as_str().unwrap().len() > 1, true, "ungoverned field untouched");
+        assert!(record["Name"].as_str().unwrap().len() > 1, "ungoverned field untouched");
         assert_eq!(record["attributes"]["type"], "Account", "REST attributes block untouched");
     }
     assert_eq!(rest["totalSize"], 2.0);
@@ -518,4 +520,56 @@ fn civil_date_matches_known_days() {
     assert_eq!(super::civil_date(0), "1970-01-01");
     assert_eq!(super::civil_date(1_793_491_200), "2026-11-01");
     assert_eq!(super::civil_date(951_782_400), "2000-02-29");
+}
+
+// ── Verified-identity mode (`callerGroupsClaim`) ─────────────────────────────────────────────
+
+fn b64url(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut s = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |a, (i, b)| a | (*b as u32) << (16 - 8 * i));
+        for i in 0..=chunk.len() {
+            s.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
+        }
+    }
+    s
+}
+
+fn bearer_with_groups(groups: &[&str]) -> String {
+    format!("Bearer {}.{}.sig", b64url(br#"{"alg":"RS256"}"#), b64url(json!({ "sub": "u", "groups": groups }).to_string().as_bytes()))
+}
+
+#[test]
+fn claim_mode_takes_groups_from_the_token_and_usage_still_from_the_header() {
+    let mut h = harness(config_with(json!({ "callerGroupsClaim": "groups", "discloseClassificationDetails": true })));
+    let request = tool_call(1, Some(("ignored", "Marketing Analytics"))).with_header("authorization", bearer_with_groups(&["Analytics"]));
+    let response = h.tester.request(request);
+    assert_eq!(response.header("x-classification-gate-status"), Some("deidentified"));
+    let protections = response.header("x-dam-protections").unwrap();
+    assert!(protections.contains("Analytics de-identification"), "got: {protections}");
+}
+
+#[test]
+fn claim_mode_ignores_a_forged_groups_header() {
+    let mut h = harness(config_with(json!({ "callerGroupsClaim": "groups", "discloseClassificationDetails": true })));
+    // No token: the forged Regulatory Reporting header must NOT make the caller exempt.
+    let forged = h.tester.request(tool_call(1, Some(BOB)));
+    assert_eq!(forged.header("x-classification-gate-status"), Some("deidentified"));
+    assert!(forged.header("x-dam-protections").unwrap().contains("DAM default"));
+
+    // A real token with the Regulatory group is retained by DAM, then blocked by the MEDIUM ceiling.
+    let real = h.tester.request(tool_call(2, Some(("whatever", "Regulatory Reporting"))).with_header("authorization", bearer_with_groups(&["Regulatory Reporting"])));
+    assert_eq!(real.header("x-classification-gate-status"), Some("blocked"));
+
+    // A token for another group beats a forged header too.
+    let other = h.tester.request(tool_call(3, Some(BOB)).with_header("authorization", bearer_with_groups(&["Analytics"])));
+    assert_ne!(other.header("x-classification-gate-status"), Some("blocked"));
+}
+
+#[test]
+fn without_a_claim_setting_the_header_is_still_used() {
+    let mut h = harness(config());
+    let response = h.tester.request(tool_call(1, Some(BOB)).with_header("authorization", bearer_with_groups(&["Analytics"])));
+    assert_eq!(response.header("x-classification-gate-status"), Some("blocked"));
 }

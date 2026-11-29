@@ -92,6 +92,7 @@ asset UUIDs. The upstream policy must therefore emit those ids, for example from
 | `governedFields` | none | `responseField=columnAssetId,...`. Required if `governedSource` is unset; otherwise an override that wins for its field. Unlike discovery, these may be unclassified (see `unclassifiedFieldAction`) |
 | `maxAllowedClassification` | `MEDIUM` | LOW / MEDIUM / HIGH ceiling for data that leaves unmasked |
 | `callerGroupsHeader` / `usageContextHeader` | `x-dam-user-groups` / `x-dam-usage-context` | |
+| `callerGroupsClaim` | none | Verified-identity mode: read the caller's groups from this claim (array or comma-separated string; dotted paths such as `realm_access.roles` work) in the `Authorization: Bearer` JWT, and **ignore `callerGroupsHeader`**. No/malformed token or claim means no groups (anonymous, so DAM redacts). The token is decoded, **not verified**: put a JWT validation policy (JWKS signature, `iss`, `aud`, `exp`) before this one. Group values are compared as exact strings with the values in the DAM rule's *User Group* condition (IDMC group id, or a custom value such as an IdP group name; case-sensitive) |
 | `damPolicyIds` | all | Comma-separated DAM policy ids or names to evaluate |
 | `unmatchedClassifiedFieldAction` | `REDACT` | `REDACT` (DAM default) or `BLOCK` |
 | `tokenizationSeed` | empty | Sensitive. Set it per environment so tokens can't be reproduced elsewhere |
@@ -162,8 +163,9 @@ Notes from running it for real:
   authority and the ceiling only backstops unmatched fields.
 - Editing the DAM rule in CDGC (for example adding a classification to the rule's field locators) takes
   effect on the next refresh (`refreshIntervalSeconds`) with no gateway redeploy.
-- Group membership comes from `callerGroupsHeader`; in production a trusted upstream policy must set
-  it, since a client could otherwise send it itself.
+- Group membership comes from `callerGroupsHeader` in the demo. In production set `callerGroupsClaim`
+  behind a JWT validation policy instead, or a trusted upstream policy must set the header, since a
+  client could otherwise send it itself.
 
 ## Known limitations
 
@@ -185,7 +187,7 @@ Notes from running it for real:
 ## Tests
 
 ```bash
-cargo test --lib                       # 35 unit tests: DAM parsing/matching, techniques, masking, policy end to end (pdk-unit)
+cargo test --lib                       # 43 unit tests: DAM parsing/matching, techniques, masking, policy end to end (pdk-unit)
 make test                              # + 5 integration tests on a real Flex Gateway (Docker)
 # Opt-in: parse real DAM responses saved OUTSIDE the repo (e.g. by adapting probe-dam-api.sh)
 DAM_LIVE_DIR=/tmp/dam-live cargo test --lib live_dam -- --ignored --nocapture
