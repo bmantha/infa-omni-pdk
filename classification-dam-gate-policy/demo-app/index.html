@@ -38,6 +38,8 @@
 
 <h2>2. What they get back</h2>
 <div id="result"><div class="panel">Loading…</div></div>
+<h2>3. The governance behind it</h2>
+<div id="gov"><div class="panel">Loading…</div></div>
 <p class="note" id="q"></p>
 </main><script>
 const $=s=>document.querySelector(s),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
@@ -84,5 +86,13 @@ function build(){const box=$('#people');
     b.append(el('span','role',p.role),el('b',null,p.title),el('span','b',p.blurb));b.onclick=()=>pick(p);box.append(b)});
   pick(people.find(p=>p.id===(personas[0]||{}).id&&!p.forged)||people[0])}
 $('#cmp').onchange=show;
+fetch('/api/governance').then(r=>r.json()).then(g=>{const box=$('#gov');box.replaceChildren();const p=el('div','panel');
+  p.append(el('h3',null,'Classified in the catalog, enforced at the gateway'));
+  p.append(el('p','lead','Each column on the Account object is linked to a data classification in Informatica CDGC ('+g.catalog+'). The access policy targets the classification, not the column, so any column carrying it is treated the same way.'));
+  const t=el('table'),h=el('tr');['Column on Account','Linked classification','Visible to'].forEach(x=>h.append(el('th',null,x)));t.append(h);
+  g.columns.forEach(c=>{const tr=el('tr');tr.append(el('td',null,c.label+' ('+c.field+')'),el('td',null,c.classification),el('td',null,'Regulatory-reporting group only'));t.append(tr)});p.append(t);
+  const rp=el('div');rp.style.marginTop='14px';rp.append(el('b',null,'Policy '+g.policy.id+': '+g.policy.name),el('small',null,'  ('+g.policy.type+')'));
+  const ol=el('ol','why');ol.style.marginTop='8px';g.rules.forEach(r=>{const li=el('li'),n=el('span','n',String(r.rank)),w=el('div');w.append(el('b',null,r.name),el('small',null,'If '+r.when+': '+r.then+'.'));li.append(n,w);ol.append(li)});
+  rp.append(ol);p.append(rp,el('p','note',g.snapshot+' First matching rule wins; if none matches, the default is to hide.'));box.append(p)});
 fetch('/api/personas').then(r=>r.json()).then(d=>{personas=d.personas;$('#q').textContent='Behind the scenes: '+d.query;build()});
 </script></body></html>

@@ -54,11 +54,13 @@ async function run(persona, forged) {
 }
 
 const index = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+const governance = fs.readFileSync(path.join(__dirname, "governance.json"), "utf8");
 http.createServer(async (req, res) => {
   const u = new URL(req.url, "http://x");
   const send = (code, type, body) => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
   try {
     if (u.pathname === "/api/personas") return send(200, "application/json", JSON.stringify({ personas: PERSONAS, query: QUERY }));
+    if (u.pathname === "/api/governance") return send(200, "application/json", governance);
     if (u.pathname === "/api/query") {
       const p = u.searchParams.get("persona");
       if (p && p !== "none" && !PERSONAS.some((x) => x.id === p)) return send(400, "application/json", '{"error":"unknown persona"}');
