@@ -124,7 +124,7 @@ fetch('/api/governance').then(r=>r.json()).then(g=>{const box=$('#gov');box.repl
   const t=el('table'),h=el('tr');['Column on Account','Linked classification','Visible to'].forEach(x=>h.append(el('th',null,x)));t.append(h);
   g.columns.forEach(c=>{const tr=el('tr');tr.append(el('td',null,c.label+' ('+c.field+')'),el('td',null,c.classification),el('td',null,'Regulatory-reporting group only'));t.append(tr)});p.append(t);
   const rp=el('div');rp.style.marginTop='14px';rp.append(el('b',null,'Policy '+g.policy.id+': '+g.policy.name),el('small',null,'  ('+g.policy.type+')'));
-  const ol=el('ol','why');ol.style.marginTop='8px';g.rules.forEach(r=>{const li=el('li'),n=el('span','n',String(r.rank)),w=el('div');w.append(el('b',null,r.name),el('small',null,'If '+r.when+': '+r.then+'.'));li.append(n,w);ol.append(li)});
+  const ol=el('ol','why');ol.style.marginTop='8px';g.rules.forEach(r=>{const li=el('li'),n=el('span','n',String(r.rank)),w=el('div');w.append(el('b',null,r.name),el('small',null,'If '+r.when+': '+r.then+'.'));if(r.condition){const c=el('code',null,'Condition stored in CDAM: '+r.condition);c.style.cssText='display:block;margin-top:4px;font-size:12px';w.append(c)}li.append(n,w);ol.append(li)});
   rp.append(ol);p.append(rp,el('p','note',g.snapshot+' First matching rule wins; if none matches, the default is to hide.'));box.append(p)});
 fetch('/api/personas').then(r=>r.json()).then(d=>{personas=d.personas;$('#q').textContent='Behind the scenes: '+d.query;build()});
 </script></body></html>

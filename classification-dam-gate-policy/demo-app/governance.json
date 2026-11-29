@@ -1,15 +1,47 @@
 {
   "snapshot": "Read from Informatica CDGC on 2026-11-29. No credentials or org ids are kept in this app.",
   "catalog": "Salesforce Trial Org Request & Manage / Account",
-  "policy": { "id": "ADI-1", "name": "PDK Demo - Patient PHI masking", "type": "Data de-identification policy (on query)" },
+  "policy": {
+    "id": "ADI-1",
+    "name": "PDK Demo - Patient PHI masking",
+    "type": "Data de-identification policy (on query)"
+  },
   "rules": [
-    { "rank": 1, "name": "Mask PHI unless exempt group", "when": "caller is NOT in the regulatory-reporting group", "then": "mask the field" },
-    { "rank": 2, "name": "Retain for exempt group", "when": "caller IS in the regulatory-reporting group", "then": "show the real value" }
+    {
+      "rank": 1,
+      "name": "Mask PHI unless exempt group",
+      "when": "caller is NOT in the regulatory-reporting group",
+      "then": "mask the field",
+      "condition": "context::principal.groups  isNotAnyOf  [ regulatory-reporting ]"
+    },
+    {
+      "rank": 2,
+      "name": "Retain for exempt group",
+      "when": "caller IS in the regulatory-reporting group",
+      "then": "show the real value",
+      "condition": "context::principal.groups  isAnyOf  [ regulatory-reporting ]"
+    }
   ],
   "columns": [
-    { "field": "Attentis_SSN__pc", "label": "Social Security no.", "classification": "Social Security Number" },
-    { "field": "PersonBirthdate", "label": "Date of birth", "classification": "Date of Birth" },
-    { "field": "Patient_ID__c", "label": "Patient ID", "classification": "Patient Identifier" },
-    { "field": "Visit_Reason__c", "label": "Reason for visit", "classification": "Clinical Visit Reason" }
+    {
+      "field": "Attentis_SSN__pc",
+      "label": "Social Security no.",
+      "classification": "Social Security Number"
+    },
+    {
+      "field": "PersonBirthdate",
+      "label": "Date of birth",
+      "classification": "Date of Birth"
+    },
+    {
+      "field": "Patient_ID__c",
+      "label": "Patient ID",
+      "classification": "Patient Identifier"
+    },
+    {
+      "field": "Visit_Reason__c",
+      "label": "Reason for visit",
+      "classification": "Clinical Visit Reason"
+    }
   ]
 }
