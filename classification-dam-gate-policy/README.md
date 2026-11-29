@@ -201,7 +201,7 @@ Notes from running it for real:
 ## Tests
 
 ```bash
-cargo test --lib                       # 43 unit tests: DAM parsing/matching, techniques, masking, policy end to end (pdk-unit)
+cargo test --lib                       # 45 unit tests: DAM parsing/matching, techniques, masking, policy end to end (pdk-unit)
 make test                              # + 5 integration tests on a real Flex Gateway (Docker)
 # Opt-in: parse real DAM responses saved OUTSIDE the repo (e.g. by adapting probe-dam-api.sh)
 DAM_LIVE_DIR=/tmp/dam-live cargo test --lib live_dam -- --ignored --nocapture
