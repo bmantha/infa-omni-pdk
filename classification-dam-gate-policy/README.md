@@ -144,13 +144,26 @@ record.
 
 The same policy has been run in front of Salesforce's hosted `sobject-all` MCP server (a Flex
 Gateway route with OAuth credential injection to the org, then this gate), with the DAM rules read
-from a real CDGC org. `playground/demo-live.sh` runs one SOQL query as three callers:
+from a real CDGC org. Identity is real: Keycloak issues a JWT, the Flex **JWT Validation** policy
+verifies it (JWKS signature, `exp`, `aud`), and this gate reads the caller's groups from the token
+(`callerGroupsClaim`). `playground/demo-live.sh` runs one SOQL query as each persona:
 
 | Caller | Result |
 |---|---|
-| Anonymous | no rule matches, so DAM's default redaction nulls every governed field |
-| Analyst (not in the exempt group) | SSN, patient id, visit reason `****`; DOB generalized to the year; name and appointment date intact |
-| Regulatory (exempt group) | DAM retains everything, so real values come through (`x-classification-gate-status: ok`) |
+| No token | rejected at the gateway (`400 JWT Token is required`) |
+| Analyst (token has no IDMC group) | no rule matches, so DAM's default redaction nulls every governed field |
+| Regulator (token carries the exempt IDMC group id) | DAM retains everything, so real values come through (`x-classification-gate-status: ok`) |
+| Analyst plus a forged `x-dam-user-groups` header | still redacted: in claim mode the header is never read |
+
+Policy order on the route matters: **JWT Validation (1), this gate (2), outbound OAuth credential
+injection (3)**. Injection must run last, otherwise it replaces the caller's `Authorization` header
+with the Salesforce token before the gate can read the caller's claims.
+
+How the IdP maps to CDAM: an on-query DAM rule's *User Group* only accepts a **real IDMC group id**
+(`DAM-007: User group with ID [x] does not exist` for a free-text name). So the IdP carries the
+mapping: each Keycloak group has an `idmc_group_id` attribute that a protocol mapper emits as the
+`idmc_groups` claim, and the gate runs with `callerGroupsClaim: idmc_groups`. A Keycloak group with
+no IDMC counterpart simply contributes nothing.
 
 Notes from running it for real:
 
@@ -163,9 +176,10 @@ Notes from running it for real:
   authority and the ceiling only backstops unmatched fields.
 - Editing the DAM rule in CDGC (for example adding a classification to the rule's field locators) takes
   effect on the next refresh (`refreshIntervalSeconds`) with no gateway redeploy.
-- Group membership comes from `callerGroupsHeader` in the demo. In production set `callerGroupsClaim`
-  behind a JWT validation policy instead, or a trusted upstream policy must set the header, since a
-  client could otherwise send it itself.
+- The gate decodes the token payload without verifying it. That is safe only behind the JWT
+  Validation policy; never expose a route that sets `callerGroupsClaim` without one.
+- JWT Validation API quirk: the policy schema requires `textKey` even for JWKS, and accepts only the
+  literal `your-(256|384|512)-bit-secret`.
 
 ## Known limitations
 
