@@ -1,58 +1,88 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Clinic demo: same query, different caller</title>
+<title>Who sees what: governed patient data</title>
 <style>
- :root{--bg:#f6f7f9;--card:#fff;--ink:#1c2430;--mute:#667085;--line:#e3e7ed;--ok:#0b7a4b;--red:#b42318;--chip:#eef2f7}
- *{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
- main{max-width:1100px;margin:0 auto;padding:28px 20px}
- h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mute);margin:0 0 18px}
- code{background:var(--chip);padding:1px 6px;border-radius:5px;font-size:13px}
- .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:18px}
- button{font:inherit;border:1px solid var(--line);background:var(--card);padding:8px 14px;border-radius:8px;cursor:pointer}
- button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}button:focus-visible{outline:3px solid #7aa7ff;outline-offset:2px}
- .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(480px,1fr));gap:16px}
- .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;overflow-x:auto}
- .card h2{font-size:16px;margin:0 0 8px}.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
- .chip{background:var(--chip);border-radius:999px;padding:2px 10px;font-size:12.5px}
- .chip.ok{color:var(--ok)}.chip.bad{color:var(--red)}
- table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
- th{color:var(--mute);font-weight:600}td.red{color:var(--red);font-style:italic}
- .err{color:var(--red)}.note{color:var(--mute);font-size:13px;margin-top:10px}details{margin-top:10px;font-size:13px;color:var(--mute)}
+ :root{--bg:#f5f6f8;--card:#fff;--ink:#17202b;--mute:#5d6b7c;--line:#e1e5eb;--accent:#1d4ed8;--ok:#0b6b45;--okbg:#e6f4ee;--lock:#8a2c0d;--lockbg:#fdeee8;--chip:#eef1f5}
+ *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink)}
+ main{max-width:1080px;margin:0 auto;padding:28px 20px 48px}
+ h1{font-size:24px;margin:0 0 6px}h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:26px 0 10px}
+ .lead{color:var(--mute);max-width:760px;margin:0}
+ .people{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+ .person{align-content:start;background:var(--card);border:2px solid var(--line);border-radius:12px;padding:14px;text-align:left;font:inherit;color:inherit;cursor:pointer}
+ .person[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 3px #dbe6ff}
+ .person:focus-visible{outline:3px solid #7aa7ff;outline-offset:2px}
+ .person{display:grid;gap:2px}.person b{display:block;font-size:16px}.person .role{color:var(--accent);font-size:13px;font-weight:600}.person span.b{display:block;color:var(--mute);font-size:13px;margin-top:4px}
+ .person.cheat{border-style:dashed}.person.cheat .role{color:var(--lock)}
+ .toggle{margin-top:12px;font-size:14px;color:var(--mute)}
+ .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;overflow-x:auto}
+ .panel+.panel{margin-top:14px}.panel h3{margin:0 0 10px;font-size:16px}
+ table{border-collapse:collapse;width:100%;min-width:560px}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top;font-size:14px}
+ th{font-weight:600;color:var(--mute);font-size:12.5px}th .phi{margin-left:6px;font-size:10.5px;background:var(--lockbg);color:var(--lock);border-radius:4px;padding:1px 5px}
+ .hidden{display:inline-block;background:var(--lockbg);color:var(--lock);border-radius:6px;padding:1px 9px;font-size:12.5px;font-weight:600}
+ .visible{color:var(--ok);font-weight:500}
+ ol.why{margin:0;padding:0;list-style:none;display:grid;gap:10px}
+ ol.why li{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start}
+ .n{width:26px;height:26px;border-radius:50%;background:var(--chip);display:grid;place-items:center;font-weight:700;font-size:13px}
+ .n.pass{background:var(--okbg);color:var(--ok)}.n.stop{background:var(--lockbg);color:var(--lock)}
+ .why b{font-weight:600}.why small{display:block;color:var(--mute)}
+ .summary{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-weight:600}
+ .pill{border-radius:999px;padding:3px 12px;font-size:13px}.pill.ok{background:var(--okbg);color:var(--ok)}.pill.lock{background:var(--lockbg);color:var(--lock)}
+ .compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(480px,1fr));gap:14px}.compare .panel+.panel{margin-top:0}
+ .err{color:var(--lock)}details{margin-top:12px;font-size:14px}details>summary{color:var(--mute);cursor:pointer;margin-bottom:10px}.note{color:var(--mute);font-size:13px;margin-top:22px}
 </style></head><body><main>
-<h1>Same query, different caller</h1>
-<p class="sub">Salesforce Health Cloud via its hosted MCP server, behind a Flex Gateway. The gateway verifies the caller's Keycloak JWT and
-<code>classification-dam-gate-policy</code> masks the response using Informatica CDAM rules. <span id="q"></span></p>
-<div class="bar"><button class="primary" id="run">Run as all personas</button><span id="personaBtns"></span>
-<label><input type="checkbox" id="forge"> also try a forged <code>x-dam-user-groups</code> header</label></div>
-<div class="grid" id="out"></div>
-<p class="note">Nothing here is trusted client-side: the server signs in as each persona and the gateway decides what comes back.</p>
+<h1>Who sees what: governed patient data</h1>
+<p class="lead">The same question is asked of Salesforce Health Cloud every time. What comes back depends on <b>who is asking</b>: the gateway checks the sign-in, then applies the data-access rules defined in Informatica governance.</p>
+
+<h2>1. Sign in as</h2>
+<div class="people" id="people" role="group" aria-label="Sign in as"></div>
+<label class="toggle"><input type="checkbox" id="cmp"> Compare everyone side by side</label>
+
+<h2>2. What they get back</h2>
+<div id="result"><div class="panel">Loading…</div></div>
+<p class="note" id="q"></p>
 </main><script>
-const $=(s)=>document.querySelector(s), el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
-let personas=[];
-function render(card,d,label){
-  card.replaceChildren(el('h2',null,label));
-  const chips=el('div','chips');card.append(chips);
-  if(d.token){chips.append(el('span','chip','Keycloak groups: '+(d.token.groups.join(', ')||'none')));chips.append(el('span','chip','IDMC group claim: '+(d.token.idmc_groups.join(', ')||'none')))}
-  else chips.append(el('span','chip','no token'));
-  if(d.forgedHeader)chips.append(el('span','chip bad','forged header sent: '+d.forgedHeader));
-  if(d.gate)chips.append(el('span','chip '+(d.gate==='ok'?'ok':''),'gate: '+d.gate));
-  if(d.error||!d.records){card.append(el('p','err',(d.initStatus&&d.initStatus!==200?'HTTP '+d.initStatus+': ':'')+(typeof d.error==='string'?d.error:JSON.stringify(d.error||'no records'))));return}
-  const cols=Object.keys(d.records[0]||{}),t=el('table'),h=el('tr');cols.forEach(c=>h.append(el('th',null,c)));t.append(h);
-  d.records.forEach(r=>{const tr=el('tr');cols.forEach(c=>{const v=r[c];tr.append(el('td',v==null||/^\*+$/.test(String(v))?'red':null,v==null?'redacted (null)':String(v)))});t.append(tr)});
-  card.append(t);
-  if(d.protections.length){const dt=el('details'),s=el('summary',null,'Applied DAM protections');dt.append(s);d.protections.forEach(p=>dt.append(el('div',null,p)));card.append(dt)}
-}
-async function go(ids){
-  const out=$('#out');out.replaceChildren();
-  const cards=ids.map(id=>{const c=el('div','card');c.append(el('p',null,'Loading…'));out.append(c);return c});
-  await Promise.all(ids.map(async(id,i)=>{
-    const label=id.persona==='none'?'No token':(personas.find(p=>p.id===id.persona)||{}).label||id.persona;
-    const u=new URLSearchParams({persona:id.persona});if(id.forged)u.set('forged',id.forged);
-    try{render(cards[i],await (await fetch('/api/query?'+u)).json(),label+(id.forged?' + forged header':''))}catch(e){render(cards[i],{error:String(e)},label)}
-  }));
-}
-function all(){const ids=[{persona:'none'},...personas.map(p=>({persona:p.id}))];
-  if($('#forge').checked)ids.push({persona:personas[0].id,forged:'28q1zsneWhUk2Hi0sCQwQL'});go(ids)}
-$('#run').onclick=all;
-fetch('/api/personas').then(r=>r.json()).then(d=>{personas=d.personas;$('#q').textContent='Query: '+d.query;
-  personas.forEach(p=>{const b=el('button',null,'Just '+p.label);b.onclick=()=>go([{persona:p.id}]);$('#personaBtns').append(b)});all()});
+const $=s=>document.querySelector(s),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const FIELDS=[['Name','Patient',0],['Attentis_SSN__pc','Social Security no.',1],['PersonBirthdate','Date of birth',1],['Patient_ID__c','Patient ID',1],['Visit_Reason__c','Reason for visit',1]];
+const FORGED='28q1zsneWhUk2Hi0sCQwQL';
+let personas=[],people=[],current=null;
+const rule=d=>{const m=(d.protections||[]).join(' ').match(/\(([^)]+)\)/);return m&&m[1]!=='DAM default'?m[1]:null};
+const isHidden=v=>v==null||/^\*+$/.test(String(v));
+function table(d){
+  const t=el('table'),h=el('tr');FIELDS.forEach(([,l,p])=>{const th=el('th',null,l);if(p)th.append(el('span','phi','PHI'));h.append(th)});t.append(h);
+  d.records.forEach(r=>{const tr=el('tr');FIELDS.forEach(([k])=>{const td=el('td');
+    if(k!=='Name'&&isHidden(r[k]))td.append(el('span','hidden','🔒 Hidden'));else td.append(el('span',k==='Name'?null:'visible',String(r[k])));tr.append(td)});t.append(tr)});return t}
+function why(p,d){
+  const ol=el('ol','why'),add=(cls,title,sub)=>{const li=el('li');li.append(el('span','n '+cls,cls==='pass'?'✓':cls==='stop'?'✕':String(ol.children.length+1)));const w=el('div');w.append(el('b',null,title));if(sub)w.append(el('small',null,sub));li.append(w);ol.append(li)};
+  if(!d.token){add('stop','No sign-in presented','The gateway’s JWT check rejected the request before it reached Salesforce. No data is returned.');return ol}
+  add('pass','Sign-in verified','The gateway validated the token issued by Keycloak (signature, expiry and audience).');
+  const g=d.token.idmc_groups;
+  add(g.length?'pass':'',g.length?'Mapped to a governance group':'No governance group','Keycloak group “'+(d.token.groups.join(', ')||'none')+'”'+(g.length?' maps to the Informatica group that the data rule recognises.':' has no counterpart in Informatica, so no access rule can grant anything.'));
+  if(p.forged)add('pass','Forged header ignored','This request also carried a made-up “x-dam-user-groups: …” header claiming Bob’s group. The gateway only trusts the verified token, so it was never read.');
+  const r=rule(d);
+  add(r?'pass':'stop',r?'Rule applied: “'+r+'”':'No rule matched: default protection applied',r?'Defined in Informatica Data Access Management and enforced by the gateway.':'With no matching rule, Informatica’s default is to hide every sensitive field.');
+  const hid=d.records.length?FIELDS.filter(([k,,ph])=>ph&&isHidden(d.records[0][k])).length:0,tot=FIELDS.filter(f=>f[2]).length;
+  add(hid?'stop':'pass','Result: '+(hid?hid+' of '+tot+' sensitive fields hidden':'all '+tot+' sensitive fields visible'),null);
+  return ol}
+function card(p,d,withTitle){
+  const box=el('div','panel');if(withTitle)box.append(el('h3',null,p.title));
+  if(d.error||!d.records){box.append(el('p','err',(d.initStatus&&d.initStatus!==200?'Blocked at the gateway (HTTP '+d.initStatus+'): ':'')+(typeof d.error==='string'?d.error:'no data returned')));box.append(why(p,d));return box}
+  const hid=FIELDS.some(([k,,ph])=>ph&&isHidden(d.records[0]&&d.records[0][k]));
+  const s=el('div','summary');s.append(el('span','pill '+(hid?'lock':'ok'),hid?'Sensitive data hidden':'Full access'),el('span',null,d.records.length+' patients returned'));
+  box.append(s,table(d));
+  const wh=el('details');wh.open=!withTitle;wh.append(el('summary',null,'Why am I seeing this?'));wh.append(why(p,d));box.append(wh);return box}
+async function fetchOne(p){const u=new URLSearchParams({persona:p.id});if(p.forged)u.set('forged',FORGED);
+  try{return await (await fetch('/api/query?'+u)).json()}catch(e){return{error:String(e)}}}
+async function show(){
+  const out=$('#result');out.replaceChildren(el('div','panel','Asking the gateway…'));
+  const list=$('#cmp').checked?people.filter(p=>!p.forged):[current];
+  const res=await Promise.all(list.map(fetchOne));out.replaceChildren();
+  if(list.length>1){const g=el('div','compare');list.forEach((p,i)=>g.append(card(p,res[i],true)));out.append(g)}else out.append(card(list[0],res[0],false))}
+function pick(p){current=p;document.querySelectorAll('.person').forEach(b=>b.setAttribute('aria-pressed',String(b._p===p)));show()}
+function build(){const box=$('#people');
+  people=[{id:'none',title:'Not signed in',role:'Anonymous',blurb:'No token at all.'},...personas.map(p=>({id:p.id,title:p.name,role:p.role,blurb:p.blurb}))];
+  const g=personas[0];if(g)people.push({id:g.id,forged:true,cheat:true,title:g.name+' tries to cheat',role:'Forged header',blurb:'Signs in as '+g.name+' but also sends a fake header claiming Bob’s group.'});
+  people.forEach(p=>{const b=el('button','person'+(p.cheat?' cheat':''));b.type='button';b._p=p;b.setAttribute('aria-pressed','false');
+    b.append(el('span','role',p.role),el('b',null,p.title),el('span','b',p.blurb));b.onclick=()=>pick(p);box.append(b)});
+  pick(people.find(p=>p.id===(personas[0]||{}).id&&!p.forged)||people[0])}
+$('#cmp').onchange=show;
+fetch('/api/personas').then(r=>r.json()).then(d=>{personas=d.personas;$('#q').textContent='Behind the scenes: '+d.query;build()});
 </script></body></html>

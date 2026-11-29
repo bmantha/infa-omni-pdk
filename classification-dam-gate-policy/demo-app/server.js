@@ -6,12 +6,12 @@
 //   GATEWAY_URL   https://<gateway>/hc/sobject-all/
 //   KC_TOKEN_URL  https://<keycloak>/realms/<realm>/protocol/openid-connect/token
 //   KC_CLIENT (clinic-app)  KC_PASSWORD (demo1234)  PORT (3000)
-//   PERSONAS      JSON, default [{"id":"gina","label":"Gina (analyst)"},{"id":"bob","label":"Bob (regulator)"}]
+//   PERSONAS      JSON, default [{"id":"gina","name":"Gina","role":"Analyst","blurb":"Works with patient trends. Not cleared to see personal health data."},{"id":"bob","name":"Bob","role":"Regulator","blurb":"Regulatory reporting. Cleared to see everything."}]
 const http = require("http"), fs = require("fs"), path = require("path");
 const { GATEWAY_URL, KC_TOKEN_URL } = process.env;
 if (!GATEWAY_URL || !KC_TOKEN_URL) { console.error("set GATEWAY_URL and KC_TOKEN_URL"); process.exit(1); }
 const KC_CLIENT = process.env.KC_CLIENT || "clinic-app", KC_PASSWORD = process.env.KC_PASSWORD || "demo1234";
-const PERSONAS = JSON.parse(process.env.PERSONAS || '[{"id":"gina","label":"Gina (analyst)"},{"id":"bob","label":"Bob (regulator)"}]');
+const PERSONAS = JSON.parse(process.env.PERSONAS || '[{"id":"gina","name":"Gina","role":"Analyst","blurb":"Works with patient trends. Not cleared to see personal health data."},{"id":"bob","name":"Bob","role":"Regulator","blurb":"Regulatory reporting. Cleared to see everything."}]');
 const QUERY = process.env.QUERY || "SELECT Name, Attentis_SSN__pc, PersonBirthdate, Patient_ID__c, Visit_Reason__c FROM Account WHERE Appointment_Date__c != null AND Visit_Reason__c != null LIMIT 3";
 const MCP = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
 
