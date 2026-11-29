@@ -309,6 +309,42 @@ fn salesforce_soql_upstream(req: UnitHttpRequest) -> UnitHttpResponse {
     )
 }
 
+/// Like Salesforce behind a CDN: compresses unless the request asks for identity encoding. The
+/// "compressed" body here is just bytes that are not JSON, which is all the gate needs to choke on.
+fn compressing_upstream(req: UnitHttpRequest) -> UnitHttpResponse {
+    if req.header("accept-encoding") == Some("identity") {
+        return salesforce_soql_upstream(req);
+    }
+    UnitHttpResponse::new(200)
+        .with_header("content-type", "application/json")
+        .with_header("content-encoding", "gzip")
+        .with_body(vec![0x1f, 0x8b, 0x08, 0x00, 0xde, 0xad, 0xbe, 0xef])
+}
+
+#[test]
+fn clients_that_accept_gzip_still_get_a_readable_masked_response() {
+    let fields = format!("Patient_ID__c={PATIENT_ID_COL},Visit_Reason__c={VISIT_REASON_COL}");
+    let mut h = harness_with(config_with(json!({ "governedFields": fields })), dam_policies(), compressing_upstream);
+    let response = h.tester.request(tool_call(1, Some(GINA)).with_header("accept-encoding", "gzip, deflate, br"));
+    assert_eq!(response.header("x-classification-gate-status"), Some("deidentified"));
+    assert_eq!(response.header("content-encoding"), None);
+    assert_eq!(text_content(response.body())["records"][0]["Visit_Reason__c"], Value::Null);
+}
+
+#[test]
+fn an_unreadable_upstream_body_is_replaced_without_its_content_encoding() {
+    let fields = format!("Patient_ID__c={PATIENT_ID_COL},Visit_Reason__c={VISIT_REASON_COL}");
+    let mut h = harness_with(config_with(json!({ "governedFields": fields })), dam_policies(), |_| {
+        UnitHttpResponse::new(200)
+            .with_header("content-type", "application/json")
+            .with_header("content-encoding", "gzip")
+            .with_body(vec![0x1f, 0x8b, 0x08, 0x00])
+    });
+    let response = h.tester.request(tool_call(1, Some(GINA)));
+    assert_eq!(response.header("content-encoding"), None, "block body is plain JSON");
+    assert!(serde_json::from_slice::<Value>(response.body()).is_ok());
+}
+
 #[test]
 fn salesforce_hosted_mcp_soql_response_shape_is_de_identified_per_record() {
     let fields = format!("Patient_ID__c={PATIENT_ID_COL},Visit_Reason__c={VISIT_REASON_COL}");

@@ -1,0 +1,58 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clinic demo: same query, different caller</title>
+<style>
+ :root{--bg:#f6f7f9;--card:#fff;--ink:#1c2430;--mute:#667085;--line:#e3e7ed;--ok:#0b7a4b;--red:#b42318;--chip:#eef2f7}
+ *{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+ main{max-width:1100px;margin:0 auto;padding:28px 20px}
+ h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mute);margin:0 0 18px}
+ code{background:var(--chip);padding:1px 6px;border-radius:5px;font-size:13px}
+ .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:18px}
+ button{font:inherit;border:1px solid var(--line);background:var(--card);padding:8px 14px;border-radius:8px;cursor:pointer}
+ button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}button:focus-visible{outline:3px solid #7aa7ff;outline-offset:2px}
+ .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(480px,1fr));gap:16px}
+ .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;overflow-x:auto}
+ .card h2{font-size:16px;margin:0 0 8px}.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+ .chip{background:var(--chip);border-radius:999px;padding:2px 10px;font-size:12.5px}
+ .chip.ok{color:var(--ok)}.chip.bad{color:var(--red)}
+ table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+ th{color:var(--mute);font-weight:600}td.red{color:var(--red);font-style:italic}
+ .err{color:var(--red)}.note{color:var(--mute);font-size:13px;margin-top:10px}details{margin-top:10px;font-size:13px;color:var(--mute)}
+</style></head><body><main>
+<h1>Same query, different caller</h1>
+<p class="sub">Salesforce Health Cloud via its hosted MCP server, behind a Flex Gateway. The gateway verifies the caller's Keycloak JWT and
+<code>classification-dam-gate-policy</code> masks the response using Informatica CDAM rules. <span id="q"></span></p>
+<div class="bar"><button class="primary" id="run">Run as all personas</button><span id="personaBtns"></span>
+<label><input type="checkbox" id="forge"> also try a forged <code>x-dam-user-groups</code> header</label></div>
+<div class="grid" id="out"></div>
+<p class="note">Nothing here is trusted client-side: the server signs in as each persona and the gateway decides what comes back.</p>
+</main><script>
+const $=(s)=>document.querySelector(s), el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+let personas=[];
+function render(card,d,label){
+  card.replaceChildren(el('h2',null,label));
+  const chips=el('div','chips');card.append(chips);
+  if(d.token){chips.append(el('span','chip','Keycloak groups: '+(d.token.groups.join(', ')||'none')));chips.append(el('span','chip','IDMC group claim: '+(d.token.idmc_groups.join(', ')||'none')))}
+  else chips.append(el('span','chip','no token'));
+  if(d.forgedHeader)chips.append(el('span','chip bad','forged header sent: '+d.forgedHeader));
+  if(d.gate)chips.append(el('span','chip '+(d.gate==='ok'?'ok':''),'gate: '+d.gate));
+  if(d.error||!d.records){card.append(el('p','err',(d.initStatus&&d.initStatus!==200?'HTTP '+d.initStatus+': ':'')+(typeof d.error==='string'?d.error:JSON.stringify(d.error||'no records'))));return}
+  const cols=Object.keys(d.records[0]||{}),t=el('table'),h=el('tr');cols.forEach(c=>h.append(el('th',null,c)));t.append(h);
+  d.records.forEach(r=>{const tr=el('tr');cols.forEach(c=>{const v=r[c];tr.append(el('td',v==null||/^\*+$/.test(String(v))?'red':null,v==null?'redacted (null)':String(v)))});t.append(tr)});
+  card.append(t);
+  if(d.protections.length){const dt=el('details'),s=el('summary',null,'Applied DAM protections');dt.append(s);d.protections.forEach(p=>dt.append(el('div',null,p)));card.append(dt)}
+}
+async function go(ids){
+  const out=$('#out');out.replaceChildren();
+  const cards=ids.map(id=>{const c=el('div','card');c.append(el('p',null,'Loading…'));out.append(c);return c});
+  await Promise.all(ids.map(async(id,i)=>{
+    const label=id.persona==='none'?'No token':(personas.find(p=>p.id===id.persona)||{}).label||id.persona;
+    const u=new URLSearchParams({persona:id.persona});if(id.forged)u.set('forged',id.forged);
+    try{render(cards[i],await (await fetch('/api/query?'+u)).json(),label+(id.forged?' + forged header':''))}catch(e){render(cards[i],{error:String(e)},label)}
+  }));
+}
+function all(){const ids=[{persona:'none'},...personas.map(p=>({persona:p.id}))];
+  if($('#forge').checked)ids.push({persona:personas[0].id,forged:'28q1zsneWhUk2Hi0sCQwQL'});go(ids)}
+$('#run').onclick=all;
+fetch('/api/personas').then(r=>r.json()).then(d=>{personas=d.personas;$('#q').textContent='Query: '+d.query;
+  personas.forEach(p=>{const b=el('button',null,'Just '+p.label);b.onclick=()=>go([{persona:p.id}]);$('#personaBtns').append(b)});all()});
+</script></body></html>

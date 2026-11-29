@@ -1207,6 +1207,11 @@ async fn request_filter<S: DataStorage>(
         }
     };
 
+    // The gate has to read the upstream body to de-identify it, and cannot inflate gzip/br. Ask the
+    // upstream for an uncompressed response; otherwise any client that advertises compression
+    // (browsers, Node, most MCP SDKs) would make every gated response unreadable and be blocked.
+    state.handler().set_header("accept-encoding", "identity");
+
     let groups_header = config.caller_groups_header.as_deref().unwrap_or(DEFAULT_GROUPS_HEADER);
     let usage_header = config.usage_context_header.as_deref().unwrap_or(DEFAULT_USAGE_HEADER);
     let mut ctx = CallerContext::from_header_values(state.handler().header(groups_header), state.handler().header(usage_header));
@@ -1311,6 +1316,7 @@ async fn response_filter(
         MaskOutcome::Masked(masked, count) => match handler.set_body(&masked) {
             Ok(()) => {
                 handler.remove_header("content-length");
+                handler.remove_header("content-encoding");
                 annotate(handler);
                 logger::info!("De-identified {count} governed value(s) in the upstream response");
             }
@@ -1345,6 +1351,9 @@ fn replace_with_block(
         let _ = handler.set_body(b"{}");
     }
     handler.remove_header("content-length");
+    // The replacement body is plain JSON; a leftover upstream `content-encoding: gzip` would make
+    // clients fail to decode the block.
+    handler.remove_header("content-encoding");
     for (name, value) in headers {
         handler.set_header(&name, &value);
     }

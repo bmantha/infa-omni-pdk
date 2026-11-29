@@ -1,0 +1,8 @@
+{
+  "name": "clinic-dam-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Persona front end for classification-dam-gate-policy: Keycloak login -> Flex Gateway -> Salesforce MCP, masked per CDAM",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=20" }
+}
