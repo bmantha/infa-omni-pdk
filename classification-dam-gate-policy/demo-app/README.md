@@ -14,5 +14,8 @@ npm start            # http://localhost:3000
 Optional: `KC_CLIENT` (clinic-app), `KC_PASSWORD` (demo1234, a dummy demo realm), `PERSONAS`, `QUERY`, `PORT`.
 The "forged header" checkbox sends `x-dam-user-groups` as Gina to show the gateway ignoring it.
 
-Heroku: `heroku create && heroku config:set GATEWAY_URL=... KC_TOKEN_URL=... && git subtree push --prefix <path>/demo-app heroku main`.
+Deployed (Heroku team `data-se`, space `data-se-internal`, app `clinic-dam-demo`):
+https://clinic-dam-demo-b5a1069600ed.magnolia-virginia.herokuapp-internal.com/ (internal space: company SSO login, corporate network/VPN only).
+
+Deploy your own: `heroku create --team <team> --space <space> && heroku config:set GATEWAY_URL=... KC_TOKEN_URL=... && git subtree push --prefix <path>/demo-app heroku main`.
 The password grant is for the dummy demo realm only; a real app would use the authorization-code flow.
