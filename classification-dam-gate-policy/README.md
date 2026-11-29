@@ -155,6 +155,14 @@ verifies it (JWKS signature, `exp`, `aud`), and this gate reads the caller's gro
 | Regulator (token carries the exempt IDMC group id) | DAM retains everything, so real values come through (`x-classification-gate-status: ok`) |
 | Analyst plus a forged `x-dam-user-groups` header | still redacted: in claim mode the header is never read |
 
+**Agent scene.** `playground/claude-agent-scene.sh gina|bob` runs a real Claude Code session against the
+same route, with that persona's JWT sent as a static `Authorization` header. The agent gets the same
+question and the same tool; Gina's answer comes back with every governed field empty, Bob's with the
+real record. The agent has no idea masking happened (it guesses at field-level security), which is the
+point: enforcement is not something an agent can be trusted to do for itself. The prompt names the
+exact SOQL fields, otherwise the agent spends its turns reading the 458K-character Account schema.
+Tokens are short-lived, so run it right after it is minted.
+
 Policy order on the route matters: **JWT Validation (1), this gate (2), outbound OAuth credential
 injection (3)**. Injection must run last, otherwise it replaces the caller's `Authorization` header
 with the Salesforce token before the gate can read the caller's claims.
