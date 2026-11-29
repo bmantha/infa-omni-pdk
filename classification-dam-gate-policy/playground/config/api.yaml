@@ -1,0 +1,45 @@
+# Copyright 2026 Salesforce, Inc. All rights reserved.
+---
+apiVersion: gateway.mulesoft.com/v1alpha1
+kind: ApiInstance
+metadata:
+  name: ingress-http
+spec:
+  address: http://0.0.0.0:8081
+  services:
+    upstream:
+      address: http://backend
+      routes:
+        - config:
+            destinationPath: /mcp/
+  policies:
+    - policyRef:
+        name: classification-dam-gate-policy-flex-v1-0 # Overridden during 'make run' execution
+        namespace: default
+      config:
+        # Points at the local cdgclogin/cdgcapi mock containers (see mocks/mock_server.py). To
+        # demo against a live IDMC org, swap in real URLs/creds locally -- never commit them.
+        cdgcLoginUrl: http://cdgclogin
+        cdgcBaseApiUrl: http://cdgcapi
+        cdgcOrgUsername: dummy-cdgc-username
+        cdgcOrgPassword: dummy-cdgc-password
+        # response field = CDGC column asset id
+        governedFields: >-
+          patientId=9c3d6045-db8a-4bca-897a-1acc686487fa,
+          fullName=6d26d67b-3ee3-4d23-817b-69fb91fabbb9,
+          appointmentDate=86330022-c7c9-4e41-91c7-639f66356dab,
+          visitReason=b7e13420-4841-4bbe-86c0-002b1d9af165
+        maxAllowedClassification: MEDIUM
+        # Set by a trusted upstream policy in production (JWT claims -> headers).
+        callerGroupsHeader: x-dam-user-groups
+        usageContextHeader: x-dam-usage-context
+        unmatchedClassifiedFieldAction: REDACT
+        unclassifiedFieldAction: REDACT
+        unclassifiedFieldAction: REDACT
+        tokenizationSeed: playground-only-seed
+        # Short so the demo's DAM rule edit is visible quickly (default 3600).
+        refreshIntervalSeconds: 30
+        failOpenOnCdgcError: true
+        blockOnUnknown: true
+        failClosedOnUnmaskableResponse: true
+        discloseClassificationDetails: true

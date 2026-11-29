@@ -1,0 +1,198 @@
+apiVersion: gateway.mulesoft.com/v1alpha1
+kind: Extension
+metadata:
+  labels:
+    title: IDMC Classification Gate with Data Access Management
+    category: Security
+    description: >-
+      Enforces Informatica CDGC Data Access Management (DAM) de-identification policies on MCP
+      tool calls and A2A message-send invocations. For every gated call the policy resolves each
+      governed field's CDGC classification(s) and sensitivity, evaluates the published DAM
+      de-identification rules against the caller's user groups and usage context, and masks the
+      response at the gateway (redact, constant, hash, tokenize, truncate, generalize date). A
+      per-route sensitivity ceiling still applies to whatever would leave UNMASKED, so an agent
+      route never carries raw data above its ceiling even when the caller is entitled to it.
+    metadata/capabilities/injectionPoint: inbound
+    metadata/capabilities/assetTypes: mcp,a2a,a2a_v1
+    metadata/interfaceScope: api,resource
+spec:
+  extends:
+    - name: extension-definition
+      namespace: default
+  properties:
+    cdgcLoginUrl:
+      type: string
+      format: service
+      description: >-
+        IDMC login base URL for this org, e.g. https://dmp-us.informaticacloud.com.
+        Region/POD prefix (dm- vs dmp-) is org-specific -- verify per org.
+    cdgcBaseApiUrl:
+      type: string
+      format: service
+      description: >-
+        CDGC base API URL for this org, e.g. https://idmc-api.dmp-us.informaticacloud.com. Used
+        for both the catalog details reads and the DAM API (/data360/dam/api/v1/...).
+    cdgcOrgUsername:
+      type: string
+      description: IDMC service-account username used to authenticate to CDGC.
+      "@context":
+        "@characteristics":
+          - security:sensitive
+    cdgcOrgPassword:
+      type: string
+      description: IDMC service-account password.
+      "@context":
+        "@characteristics":
+          - security:sensitive
+    governedFields:
+      type: string
+      description: >-
+        Comma-separated list of responseField=cdgcColumnId pairs, e.g.
+        "visitReason=b7e13420-...,patientId=9c3d6045-...". The column id is the internal CDGC
+        column-asset id (from the asset URL). The response field is the JSON key the upstream
+        MCP server / agent uses for that column; the policy masks every occurrence of that key
+        anywhere in the response (including JSON embedded in MCP text content and SSE frames).
+        Optional when governedSource is set (discovery); entries here then act as overrides --
+        an explicit entry wins over a discovered column with the same response field.
+    governedSource:
+      type: string
+      description: >-
+        Discovery mode. The catalog source id (the prefix of core.location, e.g. the Salesforce
+        scanner's resource id). The gate asks CDGC which columns carry a data classification,
+        keeps those in this source, and governs them -- so classifying a column in the catalog
+        is all it takes to start protecting it. Only CLASSIFIED columns are discovered; an
+        unclassified column is not governed unless listed in governedFields.
+    governedObjects:
+      type: string
+      description: >-
+        Optional comma-separated object/table names (e.g. "Account,Contact") that narrow
+        discovery within governedSource. Empty = every object in the source.
+    fieldAliases:
+      type: string
+      description: >-
+        Optional comma-separated columnName=responseField pairs for discovered columns whose
+        key in the upstream response differs from the catalog name (e.g.
+        "Attentis_SSN__pc=ssn"). Default response field = the column name. When two discovered
+        columns resolve to the same response field, the strictest classification wins.
+    maxAllowedClassification:
+      type: string
+      default: MEDIUM
+      enum:
+        - LOW
+        - MEDIUM
+        - HIGH
+      description: >-
+        Sensitivity ceiling for data that leaves this route UNMASKED. A governed field that DAM
+        de-identifies for the caller no longer counts toward the ceiling; a field DAM retains
+        (or that has no DAM rule and unmatchedClassifiedFieldAction=BLOCK) does. If any unmasked
+        field's rank (LOW=1, MEDIUM=2, HIGH=3) exceeds this ceiling the whole call is blocked.
+    callerGroupsHeader:
+      type: string
+      default: x-dam-user-groups
+      description: >-
+        Request header carrying the caller's user groups (comma-separated), matched against DAM
+        rule conditions on context::principal.groups. Must be set by a TRUSTED upstream policy
+        (e.g. JWT Validation mapping a groups claim) -- the policy strips any client-supplied
+        value only if you place it after that policy; never trust a raw client header.
+    usageContextHeader:
+      type: string
+      default: x-dam-usage-context
+      description: >-
+        Request header carrying the caller's usage context / purpose (comma-separated), matched
+        against DAM rule conditions on context::request.usage. Same trust caveat as
+        callerGroupsHeader.
+    damPolicyIds:
+      type: string
+      description: >-
+        Optional comma-separated list of DAM data de-identification policy ids or names that
+        govern this route. Empty = every enabled, in-effect, published de-identification policy
+        in the org.
+    unmatchedClassifiedFieldAction:
+      type: string
+      default: REDACT
+      enum:
+        - REDACT
+        - BLOCK
+      description: >-
+        What to do with a classified governed field when no DAM rule matches the caller. REDACT
+        (default) mirrors DAM's own documented default -- a classified field with no applicable
+        rule is redacted with null. BLOCK treats it as unmasked, so it counts toward the ceiling.
+    unclassifiedFieldAction:
+      type: string
+      default: REDACT
+      enum:
+        - REDACT
+        - ALLOW
+      description: >-
+        What to do with a governed field that has NO classification in the catalog. REDACT
+        (default) masks it with null: a field in scope that nobody has classified yet (a newly
+        added column) must not be the one thing that leaks. ALLOW passes it through unmasked.
+    tokenizationSeed:
+      type: string
+      default: ""
+      description: >-
+        Secret seed mixed into the gateway's format-preserving TOKENISE / NUMERIC_TOKENISE and
+        HASH implementations. Same seed = same token for the same input (consistent tokens let
+        an agent join on a tokenized id without seeing it).
+      "@context":
+        "@characteristics":
+          - security:sensitive
+    refreshIntervalSeconds:
+      type: integer
+      default: 3600
+      minimum: 30
+      description: >-
+        Cache TTL for the resolved classifications AND the DAM policy set. A stale entry is
+        refreshed inline by one request at a time (fresh Login + JWT each refresh).
+    failOpenOnCdgcError:
+      type: boolean
+      default: true
+      description: >-
+        If a stale refresh fails but a last-known-good result exists, keep serving it when true.
+        If false, treat the failure as unknown and apply blockOnUnknown.
+    maxStaleSeconds:
+      type: integer
+      default: 86400
+      minimum: 0
+      description: >-
+        Upper bound on how old a last-known-good snapshot may be when failOpenOnCdgcError keeps
+        serving it after a failed refresh. Past this age the snapshot counts as unknown and
+        blockOnUnknown applies, so a tightened DAM rule cannot be ignored indefinitely while CDGC
+        is unreachable.
+    blockOnUnknown:
+      type: boolean
+      default: true
+      description: >-
+        Posture when no classification/DAM result is available at all (cold start, failed
+        refresh with empty cache, unresolvable column id). Default true = fail-CLOSED.
+    failClosedOnUnmaskableResponse:
+      type: boolean
+      default: true
+      description: >-
+        When masking is required but the upstream response is not JSON / SSE-of-JSON (so the
+        gateway cannot locate the governed fields), replace it with a block error (true, default)
+        rather than forwarding it unmasked.
+    discloseClassificationDetails:
+      type: boolean
+      default: false
+      description: >-
+        When true, expose the decision to the client: the x-dam-protections header (field ->
+        technique), x-classification-gate-rank, and offending field names in block messages.
+        When false, the client only sees the coarse x-classification-gate-status header.
+    distributed:
+      type: boolean
+      default: false
+      description: >-
+        Share the cache and refresh lock across gateway replicas via gossip-replicated storage.
+    timeout:
+      type: integer
+      default: 5000
+      description: >-
+        Per-call timeout in ms for each CDGC HTTP request, additionally clamped to a ~10s overall
+        budget for the whole inline refresh chain.
+  required:
+    - cdgcLoginUrl
+    - cdgcBaseApiUrl
+    - cdgcOrgUsername
+    - cdgcOrgPassword
+    - maxAllowedClassification
