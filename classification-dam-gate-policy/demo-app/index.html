@@ -43,13 +43,13 @@
  <div class="roles">
   <div class="role"><span class="k">Knows what the data is</span><b>Informatica CDGC</b><p>The catalog scanned Salesforce and classified columns (Social Security Number, Date of Birth, Patient Identifier, Clinical Visit Reason). Sensitivity lives in the data’s metadata, not in anyone’s code.</p></div>
   <div class="role"><span class="k">Decides who sees what</span><b>Informatica CDAM</b><p>Data Access Management policies say what happens to each classification for each group: mask it, retain it, how. Written once, in business terms, by the governance team.</p></div>
-  <div class="role"><span class="k">Enforces it on agent traffic</span><b>MuleSoft Flex Gateway (Agent Fabric)</b><p>Every agent, broker or app reaches Salesforce through the gateway. It verifies who is calling, reads the CDAM rules from CDGC and masks the response. Agents never get a path around it. Here the caller is a web app; an Agent Fabric broker would hit the same gateway and get the same answer.</p></div>
+  <div class="role"><span class="k">Enforces it on agent traffic</span><b>MuleSoft Agent Fabric</b><p>Agent Fabric is the whole control layer for agents: scanners that discover agents and MCP servers and register them in the catalog, brokers that orchestrate them, and the Omni (Flex) Gateway that governs every call. In this demo the gateway does the enforcing: it verifies who is calling, reads the CDAM rules from CDGC and masks the response. A broker or any other agent that goes through it gets the same answer.</p></div>
  </div>
  <h3 style="margin:18px 0 8px;font-size:15px">What happens when one is missing</h3>
  <table class="without"><tr><th>Without</th><th>What goes wrong</th></tr>
   <tr><td>CDGC classification</td><td>Nobody knows which columns are sensitive. Rules end up hard-coded per field and per app, and a newly added SSN column is unprotected until someone remembers.</td></tr>
   <tr><td>CDAM policy</td><td>Columns are labelled but nothing says who may see them. Every agent and app re-implements masking its own way, and they drift apart.</td></tr>
-  <tr><td>The gateway / Agent Fabric</td><td>The policy exists on paper. The agent calls Salesforce directly with a service credential and gets every field, because nothing enforces CDAM on MCP or agent traffic.</td></tr>
+  <tr><td>Agent Fabric (the gateway)</td><td>The policy exists on paper. The agent calls Salesforce directly with a service credential and gets every field, because nothing enforces CDAM on MCP or agent traffic.</td></tr>
   <tr><td>A verified identity</td><td>The gateway cannot tell Gina from Bob. It treats everyone as anonymous and hides everything, or, if it trusted a plain header, anyone could claim to be a regulator. (Try the “cheat” card below.)</td></tr>
  </table>
  <div class="once" style="margin-top:16px"><h3>Define once, apply anywhere</h3>
