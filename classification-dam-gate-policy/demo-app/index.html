@@ -29,6 +29,8 @@
  .compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(480px,1fr));gap:14px}.compare .panel+.panel{margin-top:0}
  .err{color:var(--lock)}details{margin-top:12px;font-size:14px}details>summary{color:var(--mute);cursor:pointer;margin-bottom:10px}.note{color:var(--mute);font-size:13px;margin-top:22px}
  .fold{margin:18px 0}.fold>summary{cursor:pointer;font-weight:700;font-size:14px;letter-spacing:.04em;text-transform:uppercase;color:var(--mute);padding:6px 0}.fold[open]>summary{margin-bottom:8px}
+ .flow{display:flex;align-items:stretch;gap:6px;flex-wrap:wrap;margin:6px 0 10px}.node{border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:#fff;font-size:13px}.node b{display:block;font-size:13px}.node small{display:block;color:var(--mute);font-size:11px}.node.gw{border-color:var(--accent);background:#f3f6ff}.node.dash{border-style:dashed;color:var(--mute)}.arr{align-self:center;color:var(--mute);font-size:11px;text-align:center;max-width:150px}
+ @keyframes flip{0%{transform:rotate(0)}50%{transform:rotate(180deg)}100%{transform:rotate(180deg)}}.hg{display:inline-block;animation:flip 1.4s ease-in-out infinite;font-size:20px;margin-right:8px}
  .roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:6px}
  .roles .role{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}.role .k{font-size:12px;font-weight:700;letter-spacing:.05em;color:var(--accent);text-transform:uppercase}
  .roles .role b{display:block;font-size:16px;margin:2px 0 4px}.roles .role p{margin:0;color:var(--mute);font-size:14px}
@@ -135,13 +137,28 @@ const ACTS=[
  {id:'2',role:'Act 2',title:'Catalog only (CDGC)',blurb:'Data is classified, but nothing enforces it.'},
  {id:'3',role:'Act 3',title:'CDGC + CDAM + Agent Fabric',blurb:'Classified, governed and enforced.'}];
 const callout=(h,items,tone)=>{const d=el('div','panel');d.style.borderLeft='5px solid '+(tone==='bad'?'#c0392b':tone==='mid'?'#d68910':'#1e8449');d.append(el('h3',null,h));const u=el('ul');items.forEach(i=>u.append(el('li',null,i)));d.append(u);return d};
+
+const nodeEl=(t,sub,cls)=>{const n=el('div','node'+(cls?' '+cls:''));n.append(el('b',null,t));if(sub)n.append(el('small',null,sub));return n};
+function pathView(kind,d,who){
+  const box=el('div'),f=el('div','flow'),arr=t=>el('div','arr',t);
+  if(kind==='3'){
+    f.append(nodeEl('AI assistant','signed in as '+who),arr('JWT in the Authorization header →'),
+      nodeEl('MuleSoft Agent Fabric gateway',(d.gatewayHost||'gateway'),'gw'),arr('adds the Salesforce credential →'),nodeEl('Salesforce hosted MCP server','sobject-all'+(d.upstreamHost?' · '+d.upstreamHost:'')));
+    box.append(f);const g=el('div','flow');g.append(nodeEl('Inside the gateway','① verify the JWT  ② apply CDAM rules from CDGC  ③ inject the Salesforce credential','gw'),nodeEl('Informatica CDGC + CDAM','classifications and access rules, re-read about every 30 s','dash'));box.append(g);
+    if(d.status){const st=el('small',null,'This call: HTTP '+d.status+(d.gate?' · gate result: '+d.gate:'')+(d.ms?' · '+(d.ms/1000).toFixed(1)+' s round trip':''));st.style.color='var(--mute)';box.append(st)}
+  }else{
+    f.append(nodeEl('AI assistant','one shared service credential'),arr('direct call · no sign-in check · no masking →'),nodeEl('Salesforce hosted MCP server','sobject-all'+(d.upstreamHost?' · '+d.upstreamHost:'')));
+    if(kind==='2')f.append(nodeEl('Informatica CDGC','knows the columns are sensitive, but is not on the call path','dash'));
+    box.append(f);const st=el('small',null,'Demo note: to avoid exposing an unprotected route, this record is fetched through the gateway as the regulator, who is entitled to everything. A direct call returns the same data.'+(d.ms?' ('+(d.ms/1000).toFixed(1)+' s)':''));st.style.color='var(--mute)';box.append(st)}
+  return box}
+const waiting=(msg)=>{const p=el('div','panel');p.append(el('span','hg','⏳'),el('span',null,msg));return p};
 let QTXT='Which patients should we contact for follow-up?',curAct=ACTS[0];
 const PRESETS=['Which patients should we contact for follow-up?','Give me each patient’s SSN and reason for visit.'];
 const bubble=(who,text,cls)=>{const d=el('div',null);d.style.cssText='margin:8px 0;padding:10px 14px;border-radius:12px;white-space:pre-wrap;'+(who==='You'?'background:#eef2ff;margin-left:48px':'background:#f6f7f9;border:1px solid var(--line);margin-right:24px');const b=el('b',null,who);b.style.cssText='display:block;font-size:12px;color:var(--mute);margin-bottom:2px';d.append(b,el('span',null,text));return d};
 async function ask(persona,q){try{return await (await fetch('/api/ask?'+new URLSearchParams({persona,q}))).json()}catch(e){return{error:String(e)}}}
-function convo(title,sub,d,q,chips){
+function convo(title,sub,d,q,chips,kind,who){
   const box=el('div','panel');box.append(el('h3',null,title));if(sub){const s=el('small',null,sub);s.style.cssText='display:block;margin:-6px 0 6px;color:var(--mute)';box.append(s)}
-  box.append(bubble('You',q));
+  box.append(pathView(kind,d,who),bubble('You',q));
   if(!d.records){box.append(el('p','err',(d.initStatus&&d.initStatus!==200?'Blocked at the gateway (HTTP '+d.initStatus+'): ':'')+(typeof d.error==='string'?d.error:'no data returned')));return box}
   const det=el('details');det.open=true;det.append(el('summary',null,'🔧 Assistant called the Salesforce tool: soqlQuery'));
   const code=el('code',null,d.query);code.style.cssText='display:block;font-size:11px;margin:6px 0;color:var(--mute);word-break:break-word';det.append(code);
@@ -149,18 +166,18 @@ function convo(title,sub,d,q,chips){
   det.append(t);box.append(det,bubble('Assistant',d.answer||'(no answer)'));
   const src=el('small',null,d.source==='claude'?'Reply written by Claude from the tool result above.':'Scripted reply built from the tool result above (set ANTHROPIC_API_KEY on the server to have Claude answer).');src.style.color='var(--mute)';box.append(src);return box}
 async function runAct(){
-  const a=curAct,out=$('#actout');out.replaceChildren(el('div','panel','The assistant is asking Salesforce…'));
+  const a=curAct,out=$('#actout');out.replaceChildren(waiting(a.id==='3'?'The assistant is calling the gateway: checking the sign-in, reading the CDAM rules, masking the response…':'The assistant is calling Salesforce directly…'));
   const q=QTXT;
   if(a.id==='3'){
     const ps=personas.slice(0,2),res=await Promise.all(ps.map(p=>ask(p.id,q)));if(a!==curAct)return;out.replaceChildren();
-    const g=el('div','compare');ps.forEach((p,i)=>g.append(convo(p.name+' · '+p.role,'Same assistant, same question, signed in as '+p.name,res[i],q)));out.append(g);
+    const g=el('div','compare');ps.forEach((p,i)=>g.append(convo(p.name+' · '+p.role,'Same assistant, same question, signed in as '+p.name,res[i],q,false,'3',p.name)));out.append(g);
     out.append(callout('What changed',[
      'Same assistant, same question, same Salesforce tool. Only the caller’s verified identity differs.',
      'The analyst gets the patients but not the SSN, birth date, patient id or diagnosis. The regulator, who is entitled to them, gets the real values.',
      'The rule was written once in CDAM against a classification. No agent, app or prompt had to change, and the assistant could not talk its way around it.',
      'An auditor reads one policy (ADI-1, below) and sees exactly who may see what.'],'good'));return}
   const d=await ask('bob',q);if(a!==curAct)return;out.replaceChildren();
-  out.append(convo(a.id==='1'?'Assistant with nothing in place':'Assistant with a catalog, but no enforcement','Shown with the unfiltered Salesforce record: nothing sits between the assistant and Salesforce, so any caller would get exactly this.',d,q,a.id==='2'));
+  out.append(convo(a.id==='1'?'Assistant with nothing in place':'Assistant with a catalog, but no enforcement','Shown with the unfiltered Salesforce record: nothing sits between the assistant and Salesforce, so any caller would get exactly this.',d,q,a.id==='2',a.id));
   out.append(a.id==='1'?callout('The business problem',[
     'The assistant uses a broad service credential, so it answers with everything that credential can read, for every user.',
     'A marketing analyst has just received a patient’s SSN, date of birth and diagnosis. None of it was needed to plan a follow-up.',

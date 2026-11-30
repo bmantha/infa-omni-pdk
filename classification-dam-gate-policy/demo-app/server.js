@@ -7,6 +7,7 @@
 //   KC_TOKEN_URL  https://<keycloak>/realms/<realm>/protocol/openid-connect/token
 //   KC_CLIENT (clinic-app)  KC_PASSWORD (demo1234)  PORT (3000)
 //   ANTHROPIC_API_KEY (optional; assistant replies come from Claude, else a scripted reply)  ANTHROPIC_MODEL
+//   UPSTREAM_URL (optional; shown in the call-path strip as the direct Salesforce MCP endpoint)
 //   PERSONAS      JSON, default [{"id":"gina","name":"Gina","role":"Analyst","blurb":"Works with patient trends. Not cleared to see personal health data."},{"id":"bob","name":"Bob","role":"Regulator","blurb":"Regulatory reporting. Cleared to see everything."}]
 const http = require("http"), fs = require("fs"), path = require("path");
 const { GATEWAY_URL, KC_TOKEN_URL } = process.env;
@@ -94,8 +95,9 @@ http.createServer(async (req, res) => {
     if (u.pathname === "/api/ask") {
       const p = u.searchParams.get("persona"), q = (u.searchParams.get("q") || "").slice(0, 300);
       if (!PERSONAS.some((x) => x.id === p)) return send(400, "application/json", '{"error":"unknown persona"}');
-      const d = await run(p, null);
-      return send(200, "application/json", JSON.stringify({ ...d, query: QUERY, ...(await answer(q, d.records)) }));
+      const t0 = Date.now(), d = await run(p, null), ms = Date.now() - t0;
+      const up = process.env.UPSTREAM_URL ? new URL(process.env.UPSTREAM_URL).host : null;
+      return send(200, "application/json", JSON.stringify({ ...d, query: QUERY, ms, gatewayHost: new URL(GATEWAY_URL).host, upstreamHost: up, ...(await answer(q, d.records)) }));
     }
     if (u.pathname === "/api/query") {
       const p = u.searchParams.get("persona");
