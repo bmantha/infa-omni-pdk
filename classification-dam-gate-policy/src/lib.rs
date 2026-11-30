@@ -943,8 +943,9 @@ async fn discover_columns(
     org_id: &str,
     timeout: Duration,
 ) -> Result<Vec<DiscoveredColumn>> {
-    const PAGE: usize = 200;
-    const MAX_PAGES: usize = 5;
+    // CDGC rejects search page sizes above 100 with HTTP 400, so page by 100.
+    const PAGE: usize = 100;
+    const MAX_PAGES: usize = 10;
     let source = config.governed_source.as_deref().unwrap_or_default().trim().to_string();
     let objects = dam::split_csv(config.governed_objects.as_deref());
     let mut found = Vec::new();
