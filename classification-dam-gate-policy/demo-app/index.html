@@ -26,7 +26,7 @@
  .why b{font-weight:600}.why small{display:block;color:var(--mute)}
  .summary{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-weight:600}
  .pill{border-radius:999px;padding:3px 12px;font-size:13px}.pill.ok{background:var(--okbg);color:var(--ok)}.pill.lock{background:var(--lockbg);color:var(--lock)}
- .compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(480px,1fr));gap:14px}.compare .panel+.panel{margin-top:0}
+ .compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px}.compare .panel+.panel{margin-top:0}
  .err{color:var(--lock)}details{margin-top:12px;font-size:14px}details>summary{color:var(--mute);cursor:pointer;margin-bottom:10px}.note{color:var(--mute);font-size:13px;margin-top:22px}
  .fold{margin:18px 0}.fold>summary{cursor:pointer;font-weight:700;font-size:14px;letter-spacing:.04em;text-transform:uppercase;color:var(--mute);padding:6px 0}.fold[open]>summary{margin-bottom:8px}
  .flow{display:flex;align-items:stretch;gap:6px;flex-wrap:wrap;margin:6px 0 10px}.node{border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:#fff;font-size:13px}.node b{display:block;font-size:13px}.node small{display:block;color:var(--mute);font-size:11px}.node.gw{border-color:var(--accent);background:#f3f6ff}.node.dash{border-style:dashed;color:var(--mute)}.arr{align-self:center;color:var(--mute);font-size:11px;text-align:center;max-width:150px}
@@ -36,66 +36,30 @@
  .roles .role b{display:block;font-size:16px;margin:2px 0 4px}.roles .role p{margin:0;color:var(--mute);font-size:14px}
  .without td:first-child{font-weight:600;white-space:nowrap}.without td:nth-child(2){color:var(--lock)}
  .once{background:var(--okbg);border:1px solid #bfe3d1;border-radius:12px;padding:14px 18px}.once h3{margin:0 0 6px;font-size:16px;color:var(--ok)}.once ul{margin:6px 0 0;padding-left:20px}.once li{margin:3px 0}
-</style></head><body><main>
-<h1>Who sees what: governed patient data</h1>
-<p class="lead">The same question is asked of Salesforce Health Cloud every time. What comes back depends on <b>who is asking</b>: the gateway checks the sign-in, then applies the data-access rules defined in Informatica governance.</p>
 
-<h2>The business problem, in three acts</h2>
-<div class="panel" style="margin-bottom:10px"><p style="margin:0"><b>The scenario.</b> A clinic gives its staff an AI assistant connected to Salesforce Health Cloud. A marketing analyst asks: <i>“Which patients should we contact for follow-up?”</i> The assistant calls the Salesforce tool and answers. Step through what comes back, depending on what the company has in place.</p></div>
-<div class="people" id="acts" role="group" aria-label="Acts"></div>
+ body{font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;background:#fafbfc}
+ main{max-width:960px;padding:36px 24px 64px}
+ header{margin-bottom:22px}h1{font-size:32px;letter-spacing:-.02em;margin:0 0 6px}.lead{font-size:17px}
+ .tabs{display:flex;gap:4px;border-bottom:2px solid var(--line);margin-bottom:18px;flex-wrap:wrap}
+ .tab{appearance:none;background:none;border:0;border-bottom:3px solid transparent;margin-bottom:-2px;padding:10px 16px;font:inherit;font-weight:600;color:var(--mute);cursor:pointer;text-align:left}
+ .tab small{display:block;font-weight:400;font-size:12.5px}
+ .tab[aria-selected=true]{color:var(--accent);border-bottom-color:var(--accent)}.tab:focus-visible{outline:3px solid #7aa7ff;border-radius:6px}
+ .panel{border:0;box-shadow:0 1px 3px rgba(20,30,50,.08);border-radius:14px;padding:20px 22px}
+ .verdict{font-size:20px;font-weight:700;margin:0 0 4px;letter-spacing:-.01em}.verdict.bad{color:#b03a2e}.verdict.good{color:var(--ok)}
+ .sub{color:var(--mute);margin:0 0 14px}
+ .why3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:14px 0}
+ .why3>div{background:var(--card);border-radius:14px;padding:16px 18px;box-shadow:0 1px 3px rgba(20,30,50,.08)}.why3 .k{font-size:12px;font-weight:700;letter-spacing:.05em;color:var(--accent);text-transform:uppercase}.why3 b{display:block;font-size:17px;margin:2px 0}.why3 span.d{color:var(--mute);font-size:14px}
+ .big{font-size:22px;font-weight:700;letter-spacing:-.01em;margin:6px 0 4px}
+ .yes{color:var(--ok);font-weight:600}.part{color:var(--mute)}
+ .cmp td:first-child{font-weight:600}.cmp th:last-child,.cmp td:last-child{background:var(--okbg)}
+ #behind{margin-top:40px}
+</style></head><body><main>
+<header><h1>Who sees what</h1><p class="lead">One question to an AI assistant connected to Salesforce Health Cloud. The answer depends on what governs the call.</p></header>
+<nav class="tabs" id="acts" role="tablist" aria-label="Story steps"></nav>
 <div id="askbar"></div>
 <div id="actout"></div>
 
-<details class="fold"><summary>Why this exists: what CDGC, CDAM and Agent Fabric each do, and what breaks without them</summary>
-<div class="panel">
- <p style="margin-top:0">AI agents and MCP clients call enterprise systems with a <b>broad service credential</b>, and the system answers with everything that credential can read. Patient SSNs and diagnoses end up in a model’s context, a log or a chat, and every team ends up writing its own masking code. This demo shows a better arrangement: <b>define the rule once, in governance, and enforce it where agents call</b>.</p>
- <div class="roles">
-  <div class="role"><span class="k">Knows what the data is</span><b>Informatica CDGC</b><p>The catalog scanned Salesforce and classified columns (Social Security Number, Date of Birth, Patient Identifier, Clinical Visit Reason). Sensitivity lives in the data’s metadata, not in anyone’s code.</p></div>
-  <div class="role"><span class="k">Decides who sees what</span><b>Informatica CDAM</b><p>Data Access Management policies say what happens to each classification for each group: mask it, retain it, how. Written once, in business terms, by the governance team.</p></div>
-  <div class="role"><span class="k">Enforces it on agent traffic</span><b>MuleSoft Agent Fabric</b><p>Agent Fabric is the whole control layer for agents: scanners that discover agents and MCP servers and register them in the catalog, brokers that orchestrate them, and the Omni (Flex) Gateway that governs every call. In this demo the gateway does the enforcing: it verifies who is calling, reads the CDAM rules from CDGC and masks the response. A broker or any other agent that goes through it gets the same answer.</p></div>
- </div>
- <h3 style="margin:18px 0 8px;font-size:15px">What happens when one is missing</h3>
- <table class="without"><tr><th>Without</th><th>What goes wrong</th></tr>
-  <tr><td>CDGC classification</td><td>Nobody knows which columns are sensitive. Rules end up hard-coded per field and per app, and a newly added SSN column is unprotected until someone remembers.</td></tr>
-  <tr><td>CDAM policy</td><td>Columns are labelled but nothing says who may see them. Every agent and app re-implements masking its own way, and they drift apart.</td></tr>
-  <tr><td>Agent Fabric (the gateway)</td><td>The policy exists on paper. The agent calls Salesforce directly with a service credential and gets every field, because nothing enforces CDAM on MCP or agent traffic.</td></tr>
-  <tr><td>Agent Fabric’s PII detector, on its own</td><td>It matches patterns (email, US SSN, credit card, phone, or a regex you write) and can reject, log or mask what it finds, the same way for every caller. It cannot tell a regulator from an analyst, and it misses sensitive values with no pattern, such as a diagnosis or a patient id.</td></tr>
-  <tr><td>A verified identity</td><td>The gateway cannot tell Gina from Bob. It treats everyone as anonymous and hides everything, or, if it trusted a plain header, anyone could claim to be a regulator. (Try the “cheat” card below.)</td></tr>
- </table>
- <div class="once" style="margin-top:16px"><h3>Define once, apply anywhere</h3>
-  The rule targets the <b>classification</b>, not a table, an app or an agent. So:
-  <ul>
-   <li>Tag a new column “Social Security Number” and it is covered everywhere, with no code change.</li>
-   <li>The same CDAM policy is how Informatica protects data in Data Integration, in the Data Marketplace and through pushdown into sources such as Snowflake. This gateway adds the missing path: <b>AI agent and MCP traffic</b>.</li>
-   <li>Change the rule in CDGC and the gateway follows within about 30 seconds, with no redeploy.</li>
-   <li>Auditors read one policy, not the masking code of every agent.</li>
-  </ul>
-  <small style="color:var(--mute);display:block;margin-top:8px">Honest note: the gateway re-implements the masking techniques; it approximates CDAM’s own engine and evaluates field-level rules only.</small>
- </div>
-</div>
-
-</details>
-
-<details class="fold"><summary>Each piece on its own, and what they do together</summary>
-<div class="panel">
- <p style="margin-top:0">Each component is useful alone. The enterprise goal is to <b>design the policy once and enforce it whatever the downstream app is</b>: Salesforce today, Snowflake or a custom API tomorrow.</p>
- <table class="without"><tr><th>On its own</th><th>What it does well</th><th>What it needs a partner for</th></tr>
-  <tr><td><b>Agent Fabric gateway</b></td><td>Verifies who is calling (JWT), routes and governs every agent and MCP call, and ships the MCP PII Detector: a drop-in safety net that can reject, log or mask Email, US SSN, credit card and phone patterns (plus your own regex) on requests and responses. In our test it masked the SSN to <code>***-**-*012</code> and, in Reject mode, blocked the response with a clear <code>policy_pii_detected</code> error.</td><td>A policy that knows which <i>fields</i> are sensitive and which <i>groups</i> may see them. The detector applies one setting to every caller and recognises patterns, not meaning.</td></tr>
-  <tr><td><b>Informatica CDGC</b></td><td>Scans the source and classifies columns (SSN, date of birth, patient id, visit reason). Sensitivity lives in metadata, so a new column tagged once is known everywhere.</td><td>A place on the agent’s request path where that knowledge is applied.</td></tr>
-  <tr><td><b>Informatica CDAM</b></td><td>Business-readable rules per classification and group: mask, retain, how. One policy that also governs Data Integration, the Marketplace and pushdown into sources. Auditors read one place.</td><td>An enforcement point on MCP and A2A traffic, which is what the gateway provides.</td></tr>
- </table>
- <div class="once" style="margin-top:16px"><h3>Together</h3>
-  <ul>
-   <li><b>CDGC says what the data is, CDAM says who may see it, Agent Fabric enforces it where agents call.</b> The analyst gets the patients without the SSN; the regulator gets the real value.</li>
-   <li><b>Written once, enforced anywhere.</b> The rule targets a classification, not an app, so the same policy follows the data to every downstream system.</li>
-   <li><b>Layered safety.</b> CDAM handles the governed fields per caller; the PII detector stays on as a net for stray PII in free text nobody classified.</li>
-   <li><b>Deployment tip from our test:</b> the detector reads uncompressed responses, so make sure the upstream call asks for <code>identity</code> encoding. The CDAM gate already does this, which is why the two work cleanly side by side.</li>
-  </ul>
- </div>
-</div>
-</details>
-
-<details class="fold"><summary>Explore: sign in as anyone and see the governance behind the answer</summary>
+<details class="fold" id="behind"><summary>Behind the scenes: sign in as anyone, see the CDAM policy</summary>
 <h2>1. Sign in as</h2>
 <div class="people" id="people" role="group" aria-label="Sign in as"></div>
 <label class="toggle"><input type="checkbox" id="cmp"> Compare everyone side by side</label>
@@ -153,23 +117,23 @@ function build(){const box=$('#people');
 
 let GOV=null;
 const ACTS=[
- {id:'1',role:'Act 1',title:'Nothing in place',blurb:'No catalog, no access policy, no gateway.'},
- {id:'2',role:'Act 2',title:'Catalog only (CDGC)',blurb:'Data is classified, but nothing enforces it.'},
- {id:'3',role:'Act 3',title:'CDGC + CDAM + Agent Fabric',blurb:'Classified, governed and enforced.'}];
+ {id:'1',title:'1 · Nothing in place',blurb:'The problem'},
+ {id:'2',title:'2 · Catalog only',blurb:'Knows, but no enforcement'},
+ {id:'3',title:'3 · Governed',blurb:'CDGC + CDAM + Agent Fabric'},
+ {id:'4',title:'4 · Together',blurb:'Each piece, and the joint value'}];
 const callout=(h,items,tone)=>{const d=el('div','panel');d.style.borderLeft='5px solid '+(tone==='bad'?'#c0392b':tone==='mid'?'#d68910':'#1e8449');d.append(el('h3',null,h));const u=el('ul');items.forEach(i=>u.append(el('li',null,i)));d.append(u);return d};
 
 const nodeEl=(t,sub,cls)=>{const n=el('div','node'+(cls?' '+cls:''));n.append(el('b',null,t));if(sub)n.append(el('small',null,sub));return n};
 function pathView(kind,d,who){
   const box=el('div'),f=el('div','flow'),arr=t=>el('div','arr',t);
   if(kind==='3'){
-    f.append(nodeEl('AI assistant','signed in as '+who),arr('JWT in the Authorization header →'),
-      nodeEl('MuleSoft Agent Fabric gateway',(d.gatewayHost||'gateway'),'gw'),arr('adds the Salesforce credential →'),nodeEl('Salesforce hosted MCP server','sobject-all'+(d.upstreamHost?' · '+d.upstreamHost:'')));
-    box.append(f);const g=el('div','flow');g.append(nodeEl('Inside the gateway','① verify the JWT  ② apply CDAM rules from CDGC  ③ inject the Salesforce credential','gw'),nodeEl('Informatica CDGC + CDAM','classifications and access rules, re-read about every 30 s','dash'));box.append(g);
-    if(d.status){const st=el('small',null,'This call: HTTP '+d.status+(d.gate?' · gate result: '+d.gate:'')+(d.ms?' · '+(d.ms/1000).toFixed(1)+' s round trip':''));st.style.color='var(--mute)';box.append(st)}
+    f.append(nodeEl('Assistant','as '+who),arr('JWT →'),nodeEl('Agent Fabric gateway','verify · apply CDAM · inject credential','gw'),arr('→'),nodeEl('Salesforce MCP','sobject-all'),nodeEl('CDGC + CDAM','rules, refreshed ~30 s','dash'));
+    box.append(f);
+    if(d.status){const st=el('small',null,'HTTP '+d.status+(d.gate?' · '+d.gate:'')+(d.ms?' · '+(d.ms/1000).toFixed(1)+' s':''));st.style.color='var(--mute)';box.append(st)}
   }else{
-    f.append(nodeEl('AI assistant','one shared service credential'),arr('direct call · no sign-in check · no masking →'),nodeEl('Salesforce hosted MCP server','sobject-all'+(d.upstreamHost?' · '+d.upstreamHost:'')));
-    if(kind==='2')f.append(nodeEl('Informatica CDGC','knows the columns are sensitive, but is not on the call path','dash'));
-    box.append(f);const st=el('small',null,'Demo note: to avoid exposing an unprotected route, this record is fetched through the gateway as the regulator, who is entitled to everything. A direct call returns the same data.'+(d.ms?' ('+(d.ms/1000).toFixed(1)+' s)':''));st.style.color='var(--mute)';box.append(st)}
+    f.append(nodeEl('Assistant','shared service credential'),arr('direct, no checks →'),nodeEl('Salesforce MCP','sobject-all'));
+    if(kind==='2')f.append(nodeEl('CDGC','knows, not on the path','dash'));
+    box.append(f);const st=el('small',null,'Fetched via the gateway as the regulator so no unprotected route is exposed; a direct call returns the same data.');st.style.color='var(--mute)';box.append(st)}
   return box}
 const waiting=(msg)=>{const p=el('div','panel');p.append(el('span','hg','⏳'),el('span',null,msg));return p};
 let QTXT='Which patients should we contact for follow-up?',curAct=ACTS[0];
@@ -191,29 +155,23 @@ async function runAct(){
   if(a.id==='3'){
     const ps=personas.slice(0,2),res=await Promise.all(ps.map(p=>ask(p.id,q)));if(a!==curAct)return;out.replaceChildren();
     const g=el('div','compare');ps.forEach((p,i)=>g.append(convo(p.name+' · '+p.role,'Same assistant, same question, signed in as '+p.name,res[i],q,false,'3',p.name)));out.append(g);
-    out.append(callout('What changed',[
-     'Same assistant, same question, same Salesforce tool. Only the caller’s verified identity differs.',
-     'The analyst gets the patients but not the SSN, birth date, patient id or diagnosis. The regulator, who is entitled to them, gets the real values.',
-     'The rule was written once in CDAM against a classification. No agent, app or prompt had to change, and the assistant could not talk its way around it.',
-     'An auditor reads one policy (ADI-1, below) and sees exactly who may see what.'],'good'));
-    out.append(callout('“Doesn’t Agent Fabric’s MCP PII Detector already do this?”',[
-     'It detects patterns: Email, US SSN, Credit Card and Phone Number, plus any regex you add. Here it could catch the SSN, but not the date of birth, the patient id or the diagnosis text, because none of them look like a built-in pattern.',
-     'We tried it on this route: Log and mask turned the SSN into ***-**-*012 and Reject blocked the response with a 403. One setting applies to every caller, so it masked the regulator’s SSN too, and it left the date of birth, patient id and diagnosis as they were.',
-     'CDAM adds what a pattern cannot know: which columns are sensitive (from the catalog classification, not from how a value looks) and who is entitled to see them (by group).',
-     'They fit together: CDAM decides per field and per caller; the PII detector is a safety net for stray PII in free text that nobody classified.'],'mid'));return}
+    out.append(verdict('good','Same question, different answer per caller.','The analyst gets patients without SSN, birth date, patient id or diagnosis. The regulator gets the real values. The rule was written once in CDAM against a classification, so no agent, app or prompt changed.'));return}
   const d=await ask('bob',q);if(a!==curAct)return;out.replaceChildren();
-  out.append(convo(a.id==='1'?'Assistant with nothing in place':'Assistant with a catalog, but no enforcement','Shown with the unfiltered Salesforce record: nothing sits between the assistant and Salesforce, so any caller would get exactly this.',d,q,a.id==='2',a.id));
-  out.append(a.id==='1'?callout('The business problem',[
-    'The assistant uses a broad service credential, so it answers with everything that credential can read, for every user.',
-    'A marketing analyst has just received a patient’s SSN, date of birth and diagnosis. None of it was needed to plan a follow-up.',
-    'That data now sits in the model’s context, the chat history and the logs: a HIPAA exposure nobody decided to allow.',
-    'The only fix is code: each team hard-codes its own masking and hopes it stays in sync.'],'bad')
-  :callout('Knowing is not enforcing',[
-    'The catalog has done its job: it knows these columns hold a Social Security Number, a Date of Birth, a Patient Identifier and a Clinical Visit Reason (see the headers).',
-    'But classification is a label. Salesforce still returns the value, and the assistant still receives it.',
-    'Nothing says who may see each class, and nothing sits on the agent’s path to apply a rule even if it did.'],'mid'))}
+  out.append(convo(a.id==='1'?'Assistant with nothing in place':'Assistant with a catalog, but no enforcement',null,d,q,a.id==='2',a.id));
+  out.append(a.id==='1'?verdict('bad','A marketing analyst just received a patient’s SSN and diagnosis.','The assistant uses one broad credential, so it returns everything for everyone. That data is now in the model context, chat history and logs, and the only fix is per-app masking code.')
+  :verdict('mid','The catalog knows. Nothing enforces.','The column headers show CDGC’s classifications, but Salesforce still returns the values. Nothing sits on the agent’s path to apply a rule.'))}
+function together(){
+  const o=$('#actout');o.replaceChildren();
+  const p=el('div','panel');p.append(el('p','big','A pattern sees the shape of a value. CDGC knows its meaning.'),el('p','sub','Design the policy once, in governance, and enforce it wherever agents call, whatever the downstream app.'));
+  const g=el('div','why3');[['Knows what data is','Informatica CDGC','Classifies columns: SSN, date of birth, patient id, visit reason.'],['Decides who sees what','Informatica CDAM','Rules per classification and group, written once, read by auditors in one place.'],['Enforces on agent calls','Agent Fabric','Verifies the caller, applies the rules, injects credentials. Brokers and agents get the same answer.']].forEach(([k,t,d])=>{const c=el('div');c.append(el('span','k',k),el('b',null,t),el('span','d',d));g.append(c)});
+  p.append(g);
+  const rows=[['Knows what a column means','Looks at the value’s shape','Yes, from the catalog','Yes'],['Different answer per caller','One setting for everyone','Yes, by group','Yes'],['Catches unclassified PII in free text','Yes: email, SSN, card, phone, your regex','Governed fields','Yes'],['Works on agent and MCP calls','Yes','Needs a gateway to enforce','Yes'],['Same policy beyond agents','—','Data Integration, Marketplace, pushdown','Yes']];
+  const t=el('table','cmp'),h=el('tr');['','Agent Fabric PII detector','CDGC + CDAM','Together'].forEach(x=>h.append(el('th',null,x)));t.append(h);
+  rows.forEach(r=>{const tr=el('tr');r.forEach((x,i)=>tr.append(el('td',i>=1&&x.startsWith('Yes')?'yes':null,x)));t.append(tr)});p.append(t);
+  const n=el('p','sub','Tested on this route: Log and mask turned the SSN into ***-**-*012 and Reject returned a 403. The detector reads uncompressed responses; the CDAM gate already requests them.');n.style.marginTop='12px';p.append(n);o.append(p)}
+const verdict=(tone,h,t)=>{const d=el('div','panel');d.style.marginTop='14px';d.append(el('p','verdict '+tone,h),el('p','sub',t));return d};
 function showAct(a){
-  curAct=a;document.querySelectorAll('#acts .person').forEach(b=>b.setAttribute('aria-pressed',String(b._a===a)));
+  curAct=a;document.querySelectorAll('#acts .tab').forEach(b=>b.setAttribute('aria-selected',String(b._a===a)));$('#askbar').style.display=a.id==='4'?'none':'';if(a.id==='4'){together();return}
   const bar=$('#askbar');if(!bar.firstChild){
     const row=el('div');row.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:12px 0';
     const inp=el('input');inp.id='qin';inp.value=QTXT;inp.setAttribute('aria-label','Question for the assistant');inp.style.cssText='flex:1;min-width:260px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font:inherit';
@@ -222,8 +180,7 @@ function showAct(a){
     const chips=el('div');chips.style.cssText='display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px';PRESETS.forEach(p=>{const c=el('button',null,p);c.type='button';c.style.cssText='border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 12px;font:inherit;font-size:13px;cursor:pointer';c.onclick=()=>{inp.value=p;sub()};chips.append(c)});
     bar.append(chips,row)}
   runAct()}
-function buildActs(){const box=$('#acts');ACTS.forEach(a=>{const b=el('button','person');b.type='button';b._a=a;b.setAttribute('aria-pressed','false');
-  b.append(el('span','role',a.role),el('b',null,a.title),el('span','b',a.blurb));b.onclick=()=>showAct(a);box.append(b)});showAct(ACTS[0])}
+function buildActs(){const box=$('#acts');ACTS.forEach(a=>{const b=el('button','tab');b.type='button';b.setAttribute('role','tab');b._a=a;b.append(el('span',null,a.title),el('small',null,a.blurb));b.onclick=()=>showAct(a);box.append(b)});showAct(ACTS[Math.max(0,Math.min(3,(+location.hash.slice(1)||1)-1))])}
 $('#cmp').onchange=show;
 fetch('/api/governance').then(r=>r.json()).then(g=>{GOV=g;const box=$('#gov');box.replaceChildren();const p=el('div','panel');
   p.append(el('h3',null,'Classified in the catalog, enforced at the gateway'));
