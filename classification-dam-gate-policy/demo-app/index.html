@@ -41,7 +41,8 @@
 <h2>The business problem, in three acts</h2>
 <div class="panel" style="margin-bottom:10px"><p style="margin:0"><b>The scenario.</b> A clinic gives its staff an AI assistant connected to Salesforce Health Cloud. A marketing analyst asks: <i>“Which patients should we contact for follow-up?”</i> The assistant calls the Salesforce tool and answers. Step through what comes back, depending on what the company has in place.</p></div>
 <div class="people" id="acts" role="group" aria-label="Acts"></div>
-<div id="act"></div>
+<div id="askbar"></div>
+<div id="actout"></div>
 
 <details class="fold"><summary>Why this exists: what CDGC, CDAM and Agent Fabric each do, and what breaks without them</summary>
 <div class="panel">
@@ -134,35 +135,51 @@ const ACTS=[
  {id:'2',role:'Act 2',title:'Catalog only (CDGC)',blurb:'Data is classified, but nothing enforces it.'},
  {id:'3',role:'Act 3',title:'CDGC + CDAM + Agent Fabric',blurb:'Classified, governed and enforced.'}];
 const callout=(h,items,tone)=>{const d=el('div','panel');d.style.borderLeft='5px solid '+(tone==='bad'?'#c0392b':tone==='mid'?'#d68910':'#1e8449');d.append(el('h3',null,h));const u=el('ul');items.forEach(i=>u.append(el('li',null,i)));d.append(u);return d};
-async function showAct(a){
-  document.querySelectorAll('#acts .person').forEach(b=>b.setAttribute('aria-pressed',String(b._a===a)));
-  const out=$('#act');out.replaceChildren(el('div','panel','Asking the gateway…'));
+let QTXT='Which patients should we contact for follow-up?',curAct=ACTS[0];
+const PRESETS=['Which patients should we contact for follow-up?','Give me each patient’s SSN and reason for visit.'];
+const bubble=(who,text,cls)=>{const d=el('div',null);d.style.cssText='margin:8px 0;padding:10px 14px;border-radius:12px;white-space:pre-wrap;'+(who==='You'?'background:#eef2ff;margin-left:48px':'background:#f6f7f9;border:1px solid var(--line);margin-right:24px');const b=el('b',null,who);b.style.cssText='display:block;font-size:12px;color:var(--mute);margin-bottom:2px';d.append(b,el('span',null,text));return d};
+async function ask(persona,q){try{return await (await fetch('/api/ask?'+new URLSearchParams({persona,q}))).json()}catch(e){return{error:String(e)}}}
+function convo(title,sub,d,q,chips){
+  const box=el('div','panel');box.append(el('h3',null,title));if(sub){const s=el('small',null,sub);s.style.cssText='display:block;margin:-6px 0 6px;color:var(--mute)';box.append(s)}
+  box.append(bubble('You',q));
+  if(!d.records){box.append(el('p','err',(d.initStatus&&d.initStatus!==200?'Blocked at the gateway (HTTP '+d.initStatus+'): ':'')+(typeof d.error==='string'?d.error:'no data returned')));return box}
+  const det=el('details');det.open=true;det.append(el('summary',null,'🔧 Assistant called the Salesforce tool: soqlQuery'));
+  const code=el('code',null,d.query);code.style.cssText='display:block;font-size:11px;margin:6px 0;color:var(--mute);word-break:break-word';det.append(code);
+  const t=table(d);if(chips&&GOV)t.querySelectorAll('th').forEach((th,i)=>{const c=GOV.columns.find(c=>c.field===FIELDS[i][0]);if(c)th.append(el('span','phi',c.classification))});
+  det.append(t);box.append(det,bubble('Assistant',d.answer||'(no answer)'));
+  const src=el('small',null,d.source==='claude'?'Reply written by Claude from the tool result above.':'Scripted reply built from the tool result above (set ANTHROPIC_API_KEY on the server to have Claude answer).');src.style.color='var(--mute)';box.append(src);return box}
+async function runAct(){
+  const a=curAct,out=$('#actout');out.replaceChildren(el('div','panel','The assistant is asking Salesforce…'));
+  const q=QTXT;
   if(a.id==='3'){
-    const ps=personas.slice(0,2),res=await Promise.all(ps.map(fetchOne));out.replaceChildren();
-    const g=el('div','compare');ps.forEach((p,i)=>g.append(card({...p,title:p.name+' · '+p.role},res[i],true)));out.append(g);
+    const ps=personas.slice(0,2),res=await Promise.all(ps.map(p=>ask(p.id,q)));if(a!==curAct)return;out.replaceChildren();
+    const g=el('div','compare');ps.forEach((p,i)=>g.append(convo(p.name+' · '+p.role,'Same assistant, same question, signed in as '+p.name,res[i],q)));out.append(g);
     out.append(callout('What changed',[
      'Same assistant, same question, same Salesforce tool. Only the caller’s verified identity differs.',
-     'The analyst gets the patient but not the SSN, birth date, patient id or diagnosis. The regulator, who is entitled to them, gets the real values.',
-     'The rule was written once in CDAM against a classification. No agent, app or prompt had to be changed, and the assistant could not talk its way around it.',
-     'An auditor can read one policy (ADI-1, below) and see exactly who may see what.'],'good'));return}
-  const d=await fetchOne({id:'bob'});out.replaceChildren();
-  if(!d.records){out.append(el('div','panel','Could not load the record: '+(d.error||'no data')));return}
-  const box=el('div','panel'),s=el('div','summary');s.append(el('span','pill ok','Everything returned'),el('span',null,'The assistant sees all of this'));
-  const t=table(d);
-  if(a.id==='2'&&GOV)t.querySelectorAll('th').forEach((th,i)=>{const c=GOV.columns.find(c=>c.field===FIELDS[i][0]);if(c)th.append(el('span','phi',c.classification))});
-  box.append(s,t);
-  const small=el('small',null,'Shown with the unfiltered Salesforce record. Nothing sits between the assistant and Salesforce, so any caller would get exactly this.');small.style.cssText='display:block;margin-top:8px;color:var(--mute)';box.append(small);out.replaceChildren(box);
+     'The analyst gets the patients but not the SSN, birth date, patient id or diagnosis. The regulator, who is entitled to them, gets the real values.',
+     'The rule was written once in CDAM against a classification. No agent, app or prompt had to change, and the assistant could not talk its way around it.',
+     'An auditor reads one policy (ADI-1, below) and sees exactly who may see what.'],'good'));return}
+  const d=await ask('bob',q);if(a!==curAct)return;out.replaceChildren();
+  out.append(convo(a.id==='1'?'Assistant with nothing in place':'Assistant with a catalog, but no enforcement','Shown with the unfiltered Salesforce record: nothing sits between the assistant and Salesforce, so any caller would get exactly this.',d,q,a.id==='2'));
   out.append(a.id==='1'?callout('The business problem',[
     'The assistant uses a broad service credential, so it answers with everything that credential can read, for every user.',
     'A marketing analyst has just received a patient’s SSN, date of birth and diagnosis. None of it was needed to plan a follow-up.',
-    'That data now sits in the model’s context, the chat history, logs and possibly a screenshot. A HIPAA exposure that nobody decided to allow.',
-    'The only fix is code: each team hard-codes its own masking, field by field, and hopes it stays in sync.'],'bad')
+    'That data now sits in the model’s context, the chat history and the logs: a HIPAA exposure nobody decided to allow.',
+    'The only fix is code: each team hard-codes its own masking and hopes it stays in sync.'],'bad')
   :callout('Knowing is not enforcing',[
-    'The catalog has done its job: it knows these columns hold a Social Security Number, a Date of Birth, a Patient Identifier and a Clinical Visit Reason.',
-    'But classification is a label. Salesforce still returns the value, and the AI assistant still receives it.',
-    'Nothing says who may see each class, and nothing is positioned on the agent’s path to apply a rule even if it did.',
-    'The risk is the same as Act 1, now with a documented sensitivity nobody acted on.'],'mid'));
-}
+    'The catalog has done its job: it knows these columns hold a Social Security Number, a Date of Birth, a Patient Identifier and a Clinical Visit Reason (see the headers).',
+    'But classification is a label. Salesforce still returns the value, and the assistant still receives it.',
+    'Nothing says who may see each class, and nothing sits on the agent’s path to apply a rule even if it did.'],'mid'))}
+function showAct(a){
+  curAct=a;document.querySelectorAll('#acts .person').forEach(b=>b.setAttribute('aria-pressed',String(b._a===a)));
+  const bar=$('#askbar');if(!bar.firstChild){
+    const row=el('div');row.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:12px 0';
+    const inp=el('input');inp.id='qin';inp.value=QTXT;inp.setAttribute('aria-label','Question for the assistant');inp.style.cssText='flex:1;min-width:260px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font:inherit';
+    const go=el('button',null,'Ask the assistant');go.type='button';go.style.cssText='padding:10px 16px;border:0;border-radius:10px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer';
+    const sub=()=>{QTXT=inp.value.trim()||PRESETS[0];runAct()};go.onclick=sub;inp.onkeydown=e=>{if(e.key==='Enter')sub()};row.append(inp,go);
+    const chips=el('div');chips.style.cssText='display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px';PRESETS.forEach(p=>{const c=el('button',null,p);c.type='button';c.style.cssText='border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 12px;font:inherit;font-size:13px;cursor:pointer';c.onclick=()=>{inp.value=p;sub()};chips.append(c)});
+    bar.append(chips,row)}
+  runAct()}
 function buildActs(){const box=$('#acts');ACTS.forEach(a=>{const b=el('button','person');b.type='button';b._a=a;b.setAttribute('aria-pressed','false');
   b.append(el('span','role',a.role),el('b',null,a.title),el('span','b',a.blurb));b.onclick=()=>showAct(a);box.append(b)});showAct(ACTS[0])}
 $('#cmp').onchange=show;

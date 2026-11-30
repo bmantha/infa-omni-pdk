@@ -6,6 +6,7 @@
 //   GATEWAY_URL   https://<gateway>/hc/sobject-all/
 //   KC_TOKEN_URL  https://<keycloak>/realms/<realm>/protocol/openid-connect/token
 //   KC_CLIENT (clinic-app)  KC_PASSWORD (demo1234)  PORT (3000)
+//   ANTHROPIC_API_KEY (optional; assistant replies come from Claude, else a scripted reply)  ANTHROPIC_MODEL
 //   PERSONAS      JSON, default [{"id":"gina","name":"Gina","role":"Analyst","blurb":"Works with patient trends. Not cleared to see personal health data."},{"id":"bob","name":"Bob","role":"Regulator","blurb":"Regulatory reporting. Cleared to see everything."}]
 const http = require("http"), fs = require("fs"), path = require("path");
 const { GATEWAY_URL, KC_TOKEN_URL } = process.env;
@@ -53,6 +54,35 @@ async function run(persona, forged) {
   return out;
 }
 
+// Assistant reply for the story: Claude when ANTHROPIC_API_KEY is set, otherwise a scripted reply
+// built from the same real tool result (the page labels which one it was).
+const HIDDEN = (v) => v == null || /^\*+$/.test(String(v));
+function scripted(records) {
+  if (!records || !records.length) return "I could not retrieve any patients.";
+  const lines = records.map((r) => {
+    const f = [["SSN", r.Attentis_SSN__pc], ["date of birth", r.PersonBirthdate], ["patient ID", r.Patient_ID__c], ["reason for visit", r.Visit_Reason__c]];
+    const shown = f.filter(([, v]) => !HIDDEN(v)).map(([k, v]) => k + " " + v), hid = f.filter(([, v]) => HIDDEN(v)).map(([k]) => k);
+    return "- " + r.Name + (shown.length ? ": " + shown.join("; ") : "") + (hid.length ? (shown.length ? "; " : ": ") + hid.join(", ") + " not available" : "");
+  });
+  const any = records.some((r) => HIDDEN(r.Attentis_SSN__pc) || HIDDEN(r.Visit_Reason__c));
+  return "I found " + records.length + " patients with upcoming appointments:\n" + lines.join("\n") +
+    (any ? "\n\nSome details are not available to me, so I can only point you to the patients by name." : "\n\nI can prioritise from the visit reasons above.");
+}
+async function answer(question, records) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key || !records) return { answer: scripted(records), source: "scripted" };
+  try {
+    const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST",
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ model: process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5", max_tokens: 400,
+        system: "You are a clinic assistant. Answer the user's question using ONLY the Salesforce tool result below. If a field is null or empty, say plainly that it is not available to you; never guess. Be concise (under 120 words).\n\nTool result (soqlQuery):\n" + JSON.stringify(records),
+        messages: [{ role: "user", content: question }] }) });
+    const j = await r.json(), t = j.content && j.content.find((c) => c.type === "text");
+    if (t) return { answer: t.text, source: "claude" };
+  } catch {}
+  return { answer: scripted(records), source: "scripted" };
+}
+
 const index = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const governance = fs.readFileSync(path.join(__dirname, "governance.json"), "utf8");
 http.createServer(async (req, res) => {
@@ -61,6 +91,12 @@ http.createServer(async (req, res) => {
   try {
     if (u.pathname === "/api/personas") return send(200, "application/json", JSON.stringify({ personas: PERSONAS, query: QUERY }));
     if (u.pathname === "/api/governance") return send(200, "application/json", governance);
+    if (u.pathname === "/api/ask") {
+      const p = u.searchParams.get("persona"), q = (u.searchParams.get("q") || "").slice(0, 300);
+      if (!PERSONAS.some((x) => x.id === p)) return send(400, "application/json", '{"error":"unknown persona"}');
+      const d = await run(p, null);
+      return send(200, "application/json", JSON.stringify({ ...d, query: QUERY, ...(await answer(q, d.records)) }));
+    }
     if (u.pathname === "/api/query") {
       const p = u.searchParams.get("persona");
       if (p && p !== "none" && !PERSONAS.some((x) => x.id === p)) return send(400, "application/json", '{"error":"unknown persona"}');

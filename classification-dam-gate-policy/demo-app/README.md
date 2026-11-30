@@ -11,7 +11,7 @@ KC_TOKEN_URL=https://<keycloak>/realms/clinic/protocol/openid-connect/token \
 npm start            # http://localhost:3000
 ```
 
-Optional: `KC_CLIENT` (clinic-app), `KC_PASSWORD` (demo1234, a dummy demo realm), `PERSONAS`, `QUERY`, `PORT`.
+Optional: `KC_CLIENT` (clinic-app), `KC_PASSWORD` (demo1234, a dummy demo realm), `PERSONAS`, `QUERY`, `PORT`, and `ANTHROPIC_API_KEY` (+ `ANTHROPIC_MODEL`): when set, the assistant replies in the three-act story are written by Claude from the real tool result; otherwise a scripted reply built from the same data is shown, and labelled as such. Never commit the key; set it with `heroku config:set`.
 The "forged header" checkbox sends `x-dam-user-groups` as Gina to show the gateway ignoring it.
 
 Deployed (Heroku team `data-se`, space `data-se-internal`, app `clinic-dam-demo`):
