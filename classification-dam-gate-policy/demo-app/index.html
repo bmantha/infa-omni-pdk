@@ -29,13 +29,18 @@
  .compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(480px,1fr));gap:14px}.compare .panel+.panel{margin-top:0}
  .err{color:var(--lock)}details{margin-top:12px;font-size:14px}details>summary{color:var(--mute);cursor:pointer;margin-bottom:10px}.note{color:var(--mute);font-size:13px;margin-top:22px}
  .roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:6px}
- .role{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}.role .k{font-size:12px;font-weight:700;letter-spacing:.05em;color:var(--accent);text-transform:uppercase}
- .role b{display:block;font-size:16px;margin:2px 0 4px}.role p{margin:0;color:var(--mute);font-size:14px}
+ .roles .role{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}.role .k{font-size:12px;font-weight:700;letter-spacing:.05em;color:var(--accent);text-transform:uppercase}
+ .roles .role b{display:block;font-size:16px;margin:2px 0 4px}.roles .role p{margin:0;color:var(--mute);font-size:14px}
  .without td:first-child{font-weight:600;white-space:nowrap}.without td:nth-child(2){color:var(--lock)}
  .once{background:var(--okbg);border:1px solid #bfe3d1;border-radius:12px;padding:14px 18px}.once h3{margin:0 0 6px;font-size:16px;color:var(--ok)}.once ul{margin:6px 0 0;padding-left:20px}.once li{margin:3px 0}
 </style></head><body><main>
 <h1>Who sees what: governed patient data</h1>
 <p class="lead">The same question is asked of Salesforce Health Cloud every time. What comes back depends on <b>who is asking</b>: the gateway checks the sign-in, then applies the data-access rules defined in Informatica governance.</p>
+
+<h2>The business problem, in three acts</h2>
+<div class="panel" style="margin-bottom:10px"><p style="margin:0"><b>The scenario.</b> A clinic gives its staff an AI assistant connected to Salesforce Health Cloud. A marketing analyst asks: <i>“Which patients should we contact for follow-up?”</i> The assistant calls the Salesforce tool and answers. Step through what comes back, depending on what the company has in place.</p></div>
+<div class="people" id="acts" role="group" aria-label="Acts"></div>
+<div id="act"></div>
 
 <h2>Why this exists</h2>
 <div class="panel">
@@ -117,8 +122,46 @@ function build(){const box=$('#people');
   people.forEach(p=>{const b=el('button','person'+(p.cheat?' cheat':''));b.type='button';b._p=p;b.setAttribute('aria-pressed','false');
     b.append(el('span','role',p.role),el('b',null,p.title),el('span','b',p.blurb));b.onclick=()=>pick(p);box.append(b)});
   pick(people.find(p=>p.id===(personas[0]||{}).id&&!p.forged)||people[0])}
+
+let GOV=null;
+const ACTS=[
+ {id:'1',role:'Act 1',title:'Nothing in place',blurb:'No catalog, no access policy, no gateway.'},
+ {id:'2',role:'Act 2',title:'Catalog only (CDGC)',blurb:'Data is classified, but nothing enforces it.'},
+ {id:'3',role:'Act 3',title:'CDGC + CDAM + Agent Fabric',blurb:'Classified, governed and enforced.'}];
+const callout=(h,items,tone)=>{const d=el('div','panel');d.style.borderLeft='5px solid '+(tone==='bad'?'#c0392b':tone==='mid'?'#d68910':'#1e8449');d.append(el('h3',null,h));const u=el('ul');items.forEach(i=>u.append(el('li',null,i)));d.append(u);return d};
+async function showAct(a){
+  document.querySelectorAll('#acts .person').forEach(b=>b.setAttribute('aria-pressed',String(b._a===a)));
+  const out=$('#act');out.replaceChildren(el('div','panel','Asking the gateway…'));
+  if(a.id==='3'){
+    const ps=personas.slice(0,2),res=await Promise.all(ps.map(fetchOne));out.replaceChildren();
+    const g=el('div','compare');ps.forEach((p,i)=>g.append(card({...p,title:p.name+' · '+p.role},res[i],true)));out.append(g);
+    out.append(callout('What changed',[
+     'Same assistant, same question, same Salesforce tool. Only the caller’s verified identity differs.',
+     'The analyst gets the patient but not the SSN, birth date, patient id or diagnosis. The regulator, who is entitled to them, gets the real values.',
+     'The rule was written once in CDAM against a classification. No agent, app or prompt had to be changed, and the assistant could not talk its way around it.',
+     'An auditor can read one policy (ADI-1, below) and see exactly who may see what.'],'good'));return}
+  const d=await fetchOne({id:'bob'});out.replaceChildren();
+  if(!d.records){out.append(el('div','panel','Could not load the record: '+(d.error||'no data')));return}
+  const box=el('div','panel'),s=el('div','summary');s.append(el('span','pill ok','Everything returned'),el('span',null,'The assistant sees all of this'));
+  const t=table(d);
+  if(a.id==='2'&&GOV)t.querySelectorAll('th').forEach((th,i)=>{const c=GOV.columns.find(c=>c.field===FIELDS[i][0]);if(c)th.append(el('span','phi',c.classification))});
+  box.append(s,t);
+  const small=el('small',null,'Shown with the unfiltered Salesforce record. Nothing sits between the assistant and Salesforce, so any caller would get exactly this.');small.style.cssText='display:block;margin-top:8px;color:var(--mute)';box.append(small);out.replaceChildren(box);
+  out.append(a.id==='1'?callout('The business problem',[
+    'The assistant uses a broad service credential, so it answers with everything that credential can read, for every user.',
+    'A marketing analyst has just received a patient’s SSN, date of birth and diagnosis. None of it was needed to plan a follow-up.',
+    'That data now sits in the model’s context, the chat history, logs and possibly a screenshot. A HIPAA exposure that nobody decided to allow.',
+    'The only fix is code: each team hard-codes its own masking, field by field, and hopes it stays in sync.'],'bad')
+  :callout('Knowing is not enforcing',[
+    'The catalog has done its job: it knows these columns hold a Social Security Number, a Date of Birth, a Patient Identifier and a Clinical Visit Reason.',
+    'But classification is a label. Salesforce still returns the value, and the AI assistant still receives it.',
+    'Nothing says who may see each class, and nothing is positioned on the agent’s path to apply a rule even if it did.',
+    'The risk is the same as Act 1, now with a documented sensitivity nobody acted on.'],'mid'));
+}
+function buildActs(){const box=$('#acts');ACTS.forEach(a=>{const b=el('button','person');b.type='button';b._a=a;b.setAttribute('aria-pressed','false');
+  b.append(el('span','role',a.role),el('b',null,a.title),el('span','b',a.blurb));b.onclick=()=>showAct(a);box.append(b)});showAct(ACTS[0])}
 $('#cmp').onchange=show;
-fetch('/api/governance').then(r=>r.json()).then(g=>{const box=$('#gov');box.replaceChildren();const p=el('div','panel');
+fetch('/api/governance').then(r=>r.json()).then(g=>{GOV=g;const box=$('#gov');box.replaceChildren();const p=el('div','panel');
   p.append(el('h3',null,'Classified in the catalog, enforced at the gateway'));
   p.append(el('p','lead','Each column on the Account object is linked to a data classification in Informatica CDGC ('+g.catalog+'). The access policy targets the classification, not the column, so any column carrying it is treated the same way.'));
   const t=el('table'),h=el('tr');['Column on Account','Linked classification','Visible to'].forEach(x=>h.append(el('th',null,x)));t.append(h);
@@ -126,5 +169,5 @@ fetch('/api/governance').then(r=>r.json()).then(g=>{const box=$('#gov');box.repl
   const rp=el('div');rp.style.marginTop='14px';rp.append(el('b',null,'Policy '+g.policy.id+': '+g.policy.name),el('small',null,'  ('+g.policy.type+')'));
   const ol=el('ol','why');ol.style.marginTop='8px';g.rules.forEach(r=>{const li=el('li'),n=el('span','n',String(r.rank)),w=el('div');w.append(el('b',null,r.name),el('small',null,'If '+r.when+': '+r.then+'.'));if(r.condition){const c=el('code',null,'Condition stored in CDAM: '+r.condition);c.style.cssText='display:block;margin-top:4px;font-size:12px';w.append(c)}li.append(n,w);ol.append(li)});
   rp.append(ol);p.append(rp,el('p','note',g.snapshot+' First matching rule wins; if none matches, the default is to hide.'));box.append(p)});
-fetch('/api/personas').then(r=>r.json()).then(d=>{personas=d.personas;$('#q').textContent='Behind the scenes: '+d.query;build()});
+fetch('/api/personas').then(r=>r.json()).then(d=>{personas=d.personas;$('#q').textContent='Behind the scenes: '+d.query;build();buildActs()});
 </script></body></html>
