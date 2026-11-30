@@ -28,6 +28,7 @@
  .pill{border-radius:999px;padding:3px 12px;font-size:13px}.pill.ok{background:var(--okbg);color:var(--ok)}.pill.lock{background:var(--lockbg);color:var(--lock)}
  .compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(480px,1fr));gap:14px}.compare .panel+.panel{margin-top:0}
  .err{color:var(--lock)}details{margin-top:12px;font-size:14px}details>summary{color:var(--mute);cursor:pointer;margin-bottom:10px}.note{color:var(--mute);font-size:13px;margin-top:22px}
+ .fold{margin:18px 0}.fold>summary{cursor:pointer;font-weight:700;font-size:14px;letter-spacing:.04em;text-transform:uppercase;color:var(--mute);padding:6px 0}.fold[open]>summary{margin-bottom:8px}
  .roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:6px}
  .roles .role{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}.role .k{font-size:12px;font-weight:700;letter-spacing:.05em;color:var(--accent);text-transform:uppercase}
  .roles .role b{display:block;font-size:16px;margin:2px 0 4px}.roles .role p{margin:0;color:var(--mute);font-size:14px}
@@ -42,7 +43,7 @@
 <div class="people" id="acts" role="group" aria-label="Acts"></div>
 <div id="act"></div>
 
-<h2>Why this exists</h2>
+<details class="fold"><summary>Why this exists: what CDGC, CDAM and Agent Fabric each do, and what breaks without them</summary>
 <div class="panel">
  <p style="margin-top:0">AI agents and MCP clients call enterprise systems with a <b>broad service credential</b>, and the system answers with everything that credential can read. Patient SSNs and diagnoses end up in a model’s context, a log or a chat, and every team ends up writing its own masking code. This demo shows a better arrangement: <b>define the rule once, in governance, and enforce it where agents call</b>.</p>
  <div class="roles">
@@ -69,6 +70,9 @@
  </div>
 </div>
 
+</details>
+
+<details class="fold"><summary>Explore: sign in as anyone and see the governance behind the answer</summary>
 <h2>1. Sign in as</h2>
 <div class="people" id="people" role="group" aria-label="Sign in as"></div>
 <label class="toggle"><input type="checkbox" id="cmp"> Compare everyone side by side</label>
@@ -78,6 +82,7 @@
 <h2>3. The governance behind it</h2>
 <div id="gov"><div class="panel">Loading…</div></div>
 <p class="note" id="q"></p>
+</details>
 </main><script>
 const $=s=>document.querySelector(s),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const FIELDS=[['Name','Patient',0],['Attentis_SSN__pc','Social Security no.',1],['PersonBirthdate','Date of birth',1],['Patient_ID__c','Patient ID',1],['Visit_Reason__c','Reason for visit',1]];
