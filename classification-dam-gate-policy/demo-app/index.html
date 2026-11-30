@@ -76,6 +76,25 @@
 
 </details>
 
+<details class="fold"><summary>Each piece on its own, and what they do together</summary>
+<div class="panel">
+ <p style="margin-top:0">Each component is useful alone. The enterprise goal is to <b>design the policy once and enforce it whatever the downstream app is</b>: Salesforce today, Snowflake or a custom API tomorrow.</p>
+ <table class="without"><tr><th>On its own</th><th>What it does well</th><th>What it needs a partner for</th></tr>
+  <tr><td><b>Agent Fabric gateway</b></td><td>Verifies who is calling (JWT), routes and governs every agent and MCP call, and ships the MCP PII Detector: a drop-in safety net that can reject, log or mask Email, US SSN, credit card and phone patterns (plus your own regex) on requests and responses. In our test it masked the SSN to <code>***-**-*012</code> and, in Reject mode, blocked the response with a clear <code>policy_pii_detected</code> error.</td><td>A policy that knows which <i>fields</i> are sensitive and which <i>groups</i> may see them. The detector applies one setting to every caller and recognises patterns, not meaning.</td></tr>
+  <tr><td><b>Informatica CDGC</b></td><td>Scans the source and classifies columns (SSN, date of birth, patient id, visit reason). Sensitivity lives in metadata, so a new column tagged once is known everywhere.</td><td>A place on the agent’s request path where that knowledge is applied.</td></tr>
+  <tr><td><b>Informatica CDAM</b></td><td>Business-readable rules per classification and group: mask, retain, how. One policy that also governs Data Integration, the Marketplace and pushdown into sources. Auditors read one place.</td><td>An enforcement point on MCP and A2A traffic, which is what the gateway provides.</td></tr>
+ </table>
+ <div class="once" style="margin-top:16px"><h3>Together</h3>
+  <ul>
+   <li><b>CDGC says what the data is, CDAM says who may see it, Agent Fabric enforces it where agents call.</b> The analyst gets the patients without the SSN; the regulator gets the real value.</li>
+   <li><b>Written once, enforced anywhere.</b> The rule targets a classification, not an app, so the same policy follows the data to every downstream system.</li>
+   <li><b>Layered safety.</b> CDAM handles the governed fields per caller; the PII detector stays on as a net for stray PII in free text nobody classified.</li>
+   <li><b>Deployment tip from our test:</b> the detector reads uncompressed responses, so make sure the upstream call asks for <code>identity</code> encoding. The CDAM gate already does this, which is why the two work cleanly side by side.</li>
+  </ul>
+ </div>
+</div>
+</details>
+
 <details class="fold"><summary>Explore: sign in as anyone and see the governance behind the answer</summary>
 <h2>1. Sign in as</h2>
 <div class="people" id="people" role="group" aria-label="Sign in as"></div>
@@ -179,7 +198,7 @@ async function runAct(){
      'An auditor reads one policy (ADI-1, below) and sees exactly who may see what.'],'good'));
     out.append(callout('“Doesn’t Agent Fabric’s MCP PII Detector already do this?”',[
      'It detects patterns: Email, US SSN, Credit Card and Phone Number, plus any regex you add. Here it could catch the SSN, but not the date of birth, the patient id or the diagnosis text, because none of them look like a built-in pattern.',
-     'Its actions are Reject (block the whole request or response with a 403), Log, or Log and mask (rewrite matched strings). One setting applies to every caller, so it cannot return the real SSN to the regulator and hide it from the analyst.',
+     'We tried it on this route: Log and mask turned the SSN into ***-**-*012 and Reject blocked the response with a 403. One setting applies to every caller, so it masked the regulator’s SSN too, and it left the date of birth, patient id and diagnosis as they were.',
      'CDAM adds what a pattern cannot know: which columns are sensitive (from the catalog classification, not from how a value looks) and who is entitled to see them (by group).',
      'They fit together: CDAM decides per field and per caller; the PII detector is a safety net for stray PII in free text that nobody classified.'],'mid'));return}
   const d=await ask('bob',q);if(a!==curAct)return;out.replaceChildren();
